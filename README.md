@@ -32,6 +32,27 @@ Saving the modified CityJSON to wavefront :
 cjio.write_as_wavefront(city, 'railway_modified.obj', as_one_geometry=False, swap_yz=True)
 ```
 
+# JavaScript / HTTP API
+Start the backend (stdlib only, CORS enabled):
+```sh
+python -m pycityjson.api.server --port 8000
+```
+
+Use it from JavaScript with [`pycityjson/api/client.js`](pycityjson/api/client.js):
+```js
+import { PyCityJSON } from './client.js';
+const api = new PyCityJSON('http://127.0.0.1:8000');
+const city = await api.load(JSON.parse(text));          // {id, objectCount, ...}
+const [first] = await api.objects(city.id, { type: 'Building' });
+await api.setAttributes(city.id, first.id, { color: 'red' });
+await api.transform(city.id, first.id, { translate: [0, 0, 12] });
+const cityjson = await api.exportCityJSON(city.id);
+```
+
+Endpoints: `POST/GET /cities`, `GET/DELETE /cities/{id}`, `GET /cities/{id}/cityjson`, `GET /cities/{id}/obj`,
+`GET /cities/{id}/objects?type=&attribute=&value=`, `GET/PATCH/DELETE /cities/{id}/objects/{oid}`,
+`POST /cities/{id}/objects/{oid}/transform` (`translate`, `scale`, `rotate{x,y,z}`).
+
 # Specifications
 https://www.cityjson.org/specs/2.0.1/
 
