@@ -1,6 +1,6 @@
 from pycityjson.guid import guid
 
-SEMANTIC = [
+CITY_OBJECT_TYPES = [
     'Bridge',
     'BridgeConstructiveElement',
     'BridgeFurniture',
@@ -34,6 +34,9 @@ SEMANTIC = [
     'TunnelPart',
     'WaterBody',
     'Waterway',
+]
+
+SEMANTIC_SURFACES = [
     'RoofSurface',
     'GroundSurface',
     'WallSurface',
@@ -245,14 +248,13 @@ class Semantic:
     def __get_semantic(name: str) -> str | None:
         """
         Work in progress
-        Returns the semantic by the CityJSON name or by a simplified name.
-        Add a '+' in front of the name if it is not a simplified name. Used for the extended semantic.
+        Returns an official semantic surface type or prefixes an extension type with '+'.
         :param name: name of the CityJSON semantic.
         :return: the standard semantic name.
         """
         if name is None:
             return None
-        if name in SEMANTIC:
+        if name in SEMANTIC_SURFACES:
             return name
         name = name.replace(' ', '')
         # todo : to be implemented
