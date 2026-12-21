@@ -1,29 +1,58 @@
 from pycityjson.guid import guid
 
-# todo : remove
-SEMANTIC = {
-    # for "Building", "BuildingPart", "BuildingRoom", "BuildingStorey", "BuildingUnit", "BuildingInstallation"
-    'roof': 'RoofSurface',
-    'ground': 'GroundSurface',
-    'wall': 'WallSurface',
-    'closure': 'ClosureSurface',
-    'outer_ceiling': 'OuterCeilingSurface',
-    'outer_floor': 'OuterFloorSurface',
-    'window': 'Window',
-    'door': 'Door',
-    'interior_wall': 'InteriorWallSurface',
-    'ceiling': 'CeilingSurface',
-    'floor': 'FloorSurface',
-    # for "WaterBody"
-    'water': 'WaterSurface',
-    'water_ground': 'WaterGroundSurface',
-    'water_closure': 'WaterClosureSurface',
-    # for "Road", "Railway", "TransportSquare"
-    'road': 'TrafficArea',
-    'auxiliary_road': 'AuxiliaryTrafficArea',
-    'marking': 'TransportationMarking',
-    'hole': 'TransportationHole',
-}
+SEMANTIC = [
+    'Bridge',
+    'BridgeConstructiveElement',
+    'BridgeFurniture',
+    'BridgeInstallation',
+    'BridgePart',
+    'BridgeRoom',
+    'Building',
+    'BuildingConstructiveElement',
+    'BuildingFurniture',
+    'BuildingInstallation',
+    'BuildingPart',
+    'BuildingRoom',
+    'BuildingStorey',
+    'BuildingUnit',
+    'CityFurniture',
+    'CityObjectGroup',
+    'GenericCityObject',
+    'LandUse',
+    'OtherConstruction',
+    'PlantCover',
+    'Railway',
+    'Road',
+    'SolitaryVegetationObject',
+    'TINRelief',
+    'TransportSquare',
+    'Tunnel',
+    'TunnelConstructiveElement',
+    'TunnelFurniture',
+    'TunnelHollowSpace',
+    'TunnelInstallation',
+    'TunnelPart',
+    'WaterBody',
+    'Waterway',
+    'RoofSurface',
+    'GroundSurface',
+    'WallSurface',
+    'ClosureSurface',
+    'OuterCeilingSurface',
+    'OuterFloorSurface',
+    'Window',
+    'Door',
+    'InteriorWallSurface',
+    'CeilingSurface',
+    'FloorSurface',
+    'WaterSurface',
+    'WaterGroundSurface',
+    'WaterClosureSurface',
+    'TrafficArea',
+    'AuxiliaryTrafficArea',
+    'TransportationHole',
+    'TransportationMarking',
+]
 
 
 class Semantics:
@@ -224,8 +253,6 @@ class Semantic:
         if name is None:
             return None
         if name in SEMANTIC:
-            return SEMANTIC[name]
-        if name in SEMANTIC.values():
             return name
         name = name.replace(' ', '')
         # todo : to be implemented

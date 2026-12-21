@@ -41,6 +41,13 @@ def test_multilinestring_supports_geometry_semantics():
     assert geometry.primitive.get_semantic_values([{'type': 'TrafficArea'}]) == 0
 
 
+def test_semantic_uses_official_cityjson_terms_only():
+    assert Semantic('Building', add_uuid=False).to_dict() == {'type': 'Building'}
+    assert Semantic('Bridge', add_uuid=False).to_dict() == {'type': 'Bridge'}
+    assert Semantic('RoofSurface', add_uuid=False).to_dict() == {'type': 'RoofSurface'}
+    assert Semantic('roof', add_uuid=False).to_dict() == {'type': '+roof'}
+
+
 def test_multipoint_semantics_round_trip(tmp_path):
     source = {
         'type': 'CityJSON',
