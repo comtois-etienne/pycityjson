@@ -32,6 +32,14 @@ Saving the modified CityJSON to wavefront :
 cjio.write_as_wavefront(city, 'railway_modified.obj', as_one_geometry=False, swap_yz=True)
 ```
 
+Exporting CityJSON to IFC requires [IfcCityJSON](https://docs.ifcopenshell.org/ifccityjson.html) to be installed in the same Python environment:
+```sh
+pip install ifccityjson
+```
+```py
+cjio.write_as_ifc(city, 'railway.ifc', name='identificatie')
+```
+
 # JavaScript / HTTP API
 Start the backend (stdlib only, CORS enabled):
 ```sh

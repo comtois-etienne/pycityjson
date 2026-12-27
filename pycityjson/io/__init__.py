@@ -11,6 +11,7 @@ from .cityjson_merge import merge_cityjson_directory
 from .cityjson_output import CitySerializer
 from .coordinates import reproject_coordinates
 from .geojson_input import load_geojson, read_geojson
+from .ifc_output import write_as_ifc
 from .wavefront_input import read_obj, read_obj_geometries, read_wavefront, read_wavefront_geometries
 from .wavefront_output import WavefrontSerializer
 
@@ -165,6 +166,7 @@ __all__ = [
     'read_cityjson',
     'read_cityjson_features',
     'write_as_cityjson',
+    'write_as_ifc',
     'write_as_wavefront',
     'read_wavefront',
     'read_obj',

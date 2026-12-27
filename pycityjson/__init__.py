@@ -7,6 +7,7 @@ from .io import (
     read_wavefront_geometries,
     reproject_coordinates,
     write_as_cityjson,
+    write_as_ifc,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     'read_wavefront',
     'read_wavefront_geometries',
     'write_as_cityjson',
+    'write_as_ifc',
 ]
