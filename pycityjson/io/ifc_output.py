@@ -1,8 +1,6 @@
-import json
 import os
-import subprocess
-import sys
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 
 from pycityjson.model import City
@@ -25,29 +23,21 @@ def write_as_ifc(
     :param name: CityObject attribute to use for IFC names.
     :param lod: optional LoD value to export.
     """
+    from cjio.cityjson import CityJSON
+    from ifccityjson.cityjson2ifc import Cityjson2ifc
+
     output_path = Path(file_path)
     with tempfile.TemporaryDirectory(dir=output_path.parent) as temporary_directory:
-        temporary_path = Path(temporary_directory)
-        cityjson_path = temporary_path / 'input.city.json'
-        ifc_path = temporary_path / output_path.name
-        cityjson = CitySerializer(city).serialize(purge_vertices=False)
-        with cityjson_path.open('w') as cityjson_file:
-            json.dump(cityjson, cityjson_file)
-
-        command = [
-            sys.executable,
-            '-m',
-            'ifccityjson',
-            '-i',
-            str(cityjson_path),
-            '-o',
-            str(ifc_path),
-            '--no-split-lod',
-        ]
-        if name is not None:
-            command.extend(['-n', name])
-        if lod is not None:
-            command.extend(['--lod', lod])
-
-        subprocess.run(command, check=True)
+        ifc_path = Path(temporary_directory) / output_path.name
+        cityjson = CitySerializer(deepcopy(city)).serialize(purge_vertices=False)
+        city_model = CityJSON(j=cityjson)
+        city_model.load_from_j(transform=False)
+        converter = Cityjson2ifc()
+        converter.configuration(
+            file_destination=str(ifc_path),
+            name_attribute=name,
+            split=False,
+            lod=lod,
+        )
+        converter.convert(city_model)
         ifc_path.replace(output_path)
