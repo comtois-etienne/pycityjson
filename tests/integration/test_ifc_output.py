@@ -2,12 +2,15 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
 
 from pycityjson import io
 
 if TYPE_CHECKING:
     import ifcopenshell
+
+TEST_FILES = Path(__file__).parent.parent / 'test_files'
 
 
 def test_write_as_ifc_with_ifccityjson(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,6 +91,46 @@ def _world_origin(product: 'ifcopenshell.entity_instance') -> list[float]:
     return placement.get_local_placement(product.ObjectPlacement)[:3, 3].tolist()
 
 
+def _world_extent(product: 'ifcopenshell.entity_instance') -> np.ndarray:
+    """
+    Get the bounding box of the points used by an IFC product.
+
+    :param product: ifcopenshell.entity_instance, product with a geometry.
+    :return: np.ndarray, minimum and maximum coordinates with shape (2, 3).
+    """
+    model = product.file
+    loops = [entity for entity in model.traverse(product.Representation) if entity.is_a('IfcPolyLoop')]
+    points = np.array([point.Coordinates for loop in loops for point in loop.Polygon])
+    points += _world_origin(product) if product.ObjectPlacement else _map_origin(model)
+    return np.array([points.min(axis=0), points.max(axis=0)])
+
+
+def _map_origin(model: 'ifcopenshell.file') -> list[float]:
+    """
+    Get the offset of the IfcMapConversion.
+
+    :param model: ifcopenshell.file, georeferenced model.
+    :return: list[float], x, y and z in metres.
+    """
+    conversion = model.by_type('IfcMapConversion')[0]
+    return [conversion.Eastings, conversion.Northings, conversion.OrthogonalHeight]
+
+
+def _area(product: 'ifcopenshell.entity_instance') -> float:
+    """
+    Compute the area of a product as triangulated by IfcOpenShell.
+
+    :param product: ifcopenshell.entity_instance, product with a geometry.
+    :return: float, area in square metres.
+    """
+    geom = pytest.importorskip('ifcopenshell.geom')
+    shape = geom.create_shape(geom.settings(), product)
+    vertices = np.array(shape.geometry.verts).reshape(-1, 3)
+    triangles = vertices[np.array(shape.geometry.faces).reshape(-1, 3)]
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    return float(np.linalg.norm(normals, axis=1).sum() / 2)
+
+
 def test_write_as_ifc_scales_geometry_and_places_products(tmp_path: Path) -> None:
     geometry = {
         'type': 'MultiSurface',
@@ -134,15 +177,41 @@ def test_write_as_ifc_includes_generic_city_object(tmp_path: Path) -> None:
     assert _world_origin(products[0]) == [300000, 5000000, 20]
 
 
-def test_write_as_ifc_exports_geometry_instances_without_lod(tmp_path: Path) -> None:
+def test_write_as_ifc_converts_template_instances(tmp_path: Path) -> None:
     ifcopenshell = pytest.importorskip('ifcopenshell')
     pytest.importorskip('ifccityjson.cityjson2ifc')
-    city = io.read_cityjson(Path(__file__).parent.parent / 'test_files' / 'railway.city.json')
+    city = io.read_cityjson(TEST_FILES / 'railway.city.json')
     output_path = tmp_path / 'railway.ifc'
     io.write_as_ifc(city, output_path)
 
-    model = ifcopenshell.open(str(output_path))
-    names = {product.Name for product in model.by_type('IfcProduct')}
-    assert {cityobject.uuid() for cityobject in city.cityobjects} <= names
-    targets = {context.UserDefinedTargetView for context in model.by_type('IfcGeometricRepresentationSubContext')}
-    assert targets == {'LOD0', 'LOD3'}
+    products = {product.Name: product for product in ifcopenshell.open(str(output_path)).by_type('IfcProduct')}
+    instances = [(cityobject.uuid(), geometry) for cityobject in city.cityobjects for geometry in cityobject.geometries if geometry.is_geometry_instance()]
+    assert len(instances) == 15
+    for uuid, geometry in instances:
+        extent = _world_extent(products[uuid])
+        assert extent == pytest.approx(np.array(geometry.get_min_max()), abs=0.002)
+
+
+def test_write_as_ifc_uses_lod_zero_without_lod(tmp_path: Path) -> None:
+    ifcopenshell = pytest.importorskip('ifcopenshell')
+    pytest.importorskip('ifccityjson.cityjson2ifc')
+    city = io.read_cityjson(TEST_FILES / 'surface_with_holes.city.json')
+    for cityobject in city.cityobjects:
+        cityobject.geometries[0].lod = None
+    io.write_as_ifc(city, tmp_path / 'city.ifc')
+
+    contexts = ifcopenshell.open(str(tmp_path / 'city.ifc')).by_type('IfcGeometricRepresentationSubContext')
+    assert [context.UserDefinedTargetView for context in contexts] == ['LOD0']
+
+
+def test_write_as_ifc_keeps_holes(tmp_path: Path) -> None:
+    ifcopenshell = pytest.importorskip('ifcopenshell')
+    pytest.importorskip('ifccityjson.cityjson2ifc')
+    io.write_as_ifc(io.read_cityjson(TEST_FILES / 'surface_with_holes.city.json'), tmp_path / 'holes.ifc')
+
+    model = ifcopenshell.open(str(tmp_path / 'holes.ifc'))
+    building = next(item for item in model.by_type('IfcBuilding') if item.Name == 'wall-with-openings')
+    assert _area(building) == pytest.approx(45 * 2**0.5)
+    assert _area(model.by_type('IfcSlab')[0]) == pytest.approx(96)
+    assert _area(model.by_type('IfcRoof')[0]) == pytest.approx(96)
+    assert _area(model.by_type('IfcWall')[0]) == pytest.approx(240)

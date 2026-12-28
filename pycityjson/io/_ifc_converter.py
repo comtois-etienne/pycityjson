@@ -1,3 +1,6 @@
+from functools import reduce
+from operator import getitem
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from ifccityjson.cityjson2ifc import Cityjson2ifc
@@ -9,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class _ScaledGeometryIO(GeometryIO):
-    """GeometryIO that also applies the CityJSON scale to MultiPoint geometries."""
+    """GeometryIO that also scales MultiPoint geometries and supports the semantic surfaces of solids."""
 
     def create_IFC_cartesian_point_list3D(
         self,
@@ -26,6 +29,27 @@ class _ScaledGeometryIO(GeometryIO):
         scale = self.scale or (1.0, 1.0, 1.0)
         points = [[float(value) * factor for value, factor in zip(point, scale)] for point in geometry.boundaries]
         return IFC_model.create_entity('IfcCartesianPointList3D', points)
+
+    def create_IFC_surface(
+        self,
+        IFC_model: 'ifcopenshell.file',
+        geometry: 'Geometry',
+        surface_id: int | None = None,
+    ) -> 'ifcopenshell.entity_instance | None':
+        """
+        Create the IFC surface of a geometry, or of one of its semantic surfaces at any depth (Solid, MultiSolid).
+
+        :param IFC_model: ifcopenshell.file, model receiving the surface.
+        :param geometry: Geometry, geometry containing the surface.
+        :param surface_id: int | None, semantic surface to export, or None for the whole geometry.
+        :return: ifcopenshell.entity_instance | None, IfcShellBasedSurfaceModel, None without faces.
+        """
+        if surface_id is not None:
+            face_indexes = geometry.surfaces[surface_id]['surface_idx']
+            if face_indexes is None:
+                return None
+            geometry = SimpleNamespace(boundaries=[reduce(getitem, index, geometry.boundaries) for index in face_indexes])
+        return super().create_IFC_surface(IFC_model, geometry)
 
 
 class _CityConverter(Cityjson2ifc):
@@ -50,7 +74,7 @@ class _CityConverter(Cityjson2ifc):
 
     def _set_missing_lods(self) -> None:
         """
-        Set the LoD to '0' on geometries without one, such as GeometryInstance: IfcCityJSON requires a value.
+        Set the LoD to '0' on geometries without one: IfcCityJSON requires a value.
         """
         for cityobject in self.city_model.get_cityobjects().values():
             for geometry in cityobject.geometry:
