@@ -20,6 +20,7 @@ quote-style = "single"
 python = "^3.10"
 numpy = "^2.1.1"
 pyproj = "^3.7.0"
+mapbox-earcut = ">=1.0.3,<3.0.0"
 
 
 [tool.poetry.group.dev.dependencies]

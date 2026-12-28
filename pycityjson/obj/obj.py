@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ._triangulation import _triangulate_rings
+
 if TYPE_CHECKING:
-    from pycityjson.model import CityObject, CityObjects, Material
+    from pycityjson.model import CityObject, CityObjects, Material, MultiLineString
 
 
 @dataclass
@@ -132,6 +134,18 @@ class WavefrontFace:
         indexes = [str(vertices.add(v)) for v in self.vertices]
         return f"f {' '.join(indexes)}"
 
+    @classmethod
+    def from_city_surface(cls, surface: 'MultiLineString') -> list['WavefrontFace']:
+        """
+        Convert a CityJSON surface to faces. OBJ faces cannot have holes: a surface with holes is triangulated.
+
+        :param surface: MultiLineString, exterior ring followed by the interior rings.
+        :return: list[WavefrontFace], a single face without holes, triangles otherwise.
+        """
+        rings = [ring for ring in surface.get_vertices() if ring]
+        polygons = _triangulate_rings(rings) if len(rings) > 1 else rings
+        return [cls([WavefrontVertex(*vertex) for vertex in polygon]) for polygon in polygons]
+
     def to_city_surface(self):
         """Convert this face into a CityJSON surface."""
         from pycityjson.model import MultiLineString, MultiPoint, Point
@@ -233,11 +247,9 @@ class WavefrontObject:
         for geometry in city_object.geometries:
             primitive = geometry.to_geometry_primitive()
             faces = [
-                WavefrontFace([
-                    WavefrontVertex(*vertex)
-                    for vertex in surface.get_vertices(flatten=True)
-                ])
+                face
                 for surface in primitive.get_surfaces()
+                for face in WavefrontFace.from_city_surface(surface)
             ]
             groups.append(WavefrontGroup(f'lod_{primitive.get_lod()}', faces))
         return cls(city_object.uuid(), city_object.type, groups)

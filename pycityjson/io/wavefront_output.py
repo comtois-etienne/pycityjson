@@ -61,7 +61,7 @@ class WavefrontSerializer:
         The type of the CityObject is used as the material name.
         The type of the surfaces (muli_line_string) are not supported yet.
         The materials in the CityJSON file are not supported yet.
-        The holes in the geometries are not supported yet.
+        The surfaces with holes are triangulated.
         :param as_one_geometry: If True, all cityobjects geometries are merged into a single geometry.
         :param swap_yz: If True, the Y and Z coordinates are swapped for obj visualization.
         """
