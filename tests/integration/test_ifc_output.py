@@ -47,13 +47,19 @@ def test_write_as_ifc_with_ifccityjson(tmp_path: Path, monkeypatch: pytest.Monke
     assert buildings[0].Representation.Representations[0].ContextOfItems.UserDefinedTargetView == 'LOD1'
 
 
-def _export_geometry(tmp_path: Path, geometry: dict, metadata: dict | None = None) -> 'ifcopenshell.file':
+def _export_geometry(
+    tmp_path: Path,
+    geometry: dict,
+    metadata: dict | None = None,
+    object_type: str = 'Building',
+) -> 'ifcopenshell.file':
     """
-    Export a one-building city with a millimetre scale and an offset, then open the IFC file.
+    Export a one-object city with a millimetre scale and an offset, then open the IFC file.
 
     :param tmp_path: Path, directory receiving the IFC file.
-    :param geometry: dict, CityJSON geometry of the building.
+    :param geometry: dict, CityJSON geometry of the object.
     :param metadata: dict | None, CityJSON metadata.
+    :param object_type: str, CityJSON type of the object.
     :return: ifcopenshell.file, the exported model.
     """
     ifcopenshell = pytest.importorskip('ifcopenshell')
@@ -64,7 +70,7 @@ def _export_geometry(tmp_path: Path, geometry: dict, metadata: dict | None = Non
         'transform': {'scale': [0.001, 0.001, 0.001], 'translate': [300000, 5000000, 20]},
         'metadata': metadata or {},
         'vertices': [[0, 0, 0], [4000, 0, 0], [4000, 5000, 0]],
-        'CityObjects': {'building': {'type': 'Building', 'geometry': [geometry]}},
+        'CityObjects': {'building': {'type': object_type, 'geometry': [geometry]}},
     }
     output_path = tmp_path / 'building.ifc'
     io.write_as_ifc(io.CityParser(source).parse(), output_path)
@@ -116,3 +122,27 @@ def test_write_as_ifc_scales_multipoint(tmp_path: Path) -> None:
 
     assert model.by_type('IfcCartesianPointList3D')[0].CoordList == ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 5.0, 0.0))
     assert _world_origin(model.by_type('IfcBuilding')[0]) == [300000, 5000000, 20]
+
+
+def test_write_as_ifc_includes_generic_city_object(tmp_path: Path) -> None:
+    geometry = {'type': 'MultiSurface', 'lod': '1', 'boundaries': [[[0, 1, 2]]]}
+    model = _export_geometry(tmp_path, geometry, object_type='GenericCityObject')
+
+    products = model.by_type('IfcCivilElement')
+    assert [product.Name for product in products] == ['building']
+    assert len(products[0].Representation.Representations) == 1
+    assert _world_origin(products[0]) == [300000, 5000000, 20]
+
+
+def test_write_as_ifc_exports_geometry_instances_without_lod(tmp_path: Path) -> None:
+    ifcopenshell = pytest.importorskip('ifcopenshell')
+    pytest.importorskip('ifccityjson.cityjson2ifc')
+    city = io.read_cityjson(Path(__file__).parent.parent / 'test_files' / 'railway.city.json')
+    output_path = tmp_path / 'railway.ifc'
+    io.write_as_ifc(city, output_path)
+
+    model = ifcopenshell.open(str(output_path))
+    names = {product.Name for product in model.by_type('IfcProduct')}
+    assert {cityobject.uuid() for cityobject in city.cityobjects} <= names
+    targets = {context.UserDefinedTargetView for context in model.by_type('IfcGeometricRepresentationSubContext')}
+    assert targets == {'LOD0', 'LOD3'}

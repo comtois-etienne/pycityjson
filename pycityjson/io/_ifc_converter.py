@@ -42,9 +42,28 @@ class _CityConverter(Cityjson2ifc):
         """
         Create the IFC products and place them when no IfcMapConversion holds the translation.
         """
+        self._set_missing_lods()
+        self._rename_generic_objects()
         super().create_IFC_classes()
         if not self.IFC_model.by_type('IfcMapConversion'):
             self._place_products()
+
+    def _set_missing_lods(self) -> None:
+        """
+        Set the LoD to '0' on geometries without one, such as GeometryInstance: IfcCityJSON requires a value.
+        """
+        for cityobject in self.city_model.get_cityobjects().values():
+            for geometry in cityobject.geometry:
+                if geometry.lod is None:
+                    geometry.lod = '0'
+
+    def _rename_generic_objects(self) -> None:
+        """
+        Rename GenericCityObject to the only spelling that IfcCityJSON converts, '+GenericCityObject'.
+        """
+        for cityobject in self.city_model.get_cityobjects().values():
+            if cityobject.type == 'GenericCityObject':
+                cityobject.type = '+GenericCityObject'
 
     def _create_placement(
         self,
