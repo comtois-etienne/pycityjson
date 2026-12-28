@@ -24,9 +24,11 @@ mapbox-earcut = ">=1.0.3,<3.0.0"
 
 
 [tool.poetry.group.dev.dependencies]
-ipykernel = "^6.29.5"
+# tornado (through ipykernel) only has its security fixes on Python 3.11+
+ipykernel = { version = "^6.29.5", python = ">=3.11" }
+tornado = { version = "^6.6.1", python = ">=3.11" }
 ruff = "^0.6.7"
-pytest = "^8.3.3"
+pytest = "^9.0.3"
 pytest-unordered = "^0.6.1"
 
 [build-system]
