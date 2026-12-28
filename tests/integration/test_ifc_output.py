@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from pycityjson import io
+from pycityjson.model import GeometryInstance, TransformationMatrix
 
 if TYPE_CHECKING:
     import ifcopenshell
@@ -215,3 +216,15 @@ def test_write_as_ifc_keeps_holes(tmp_path: Path) -> None:
     assert _area(model.by_type('IfcSlab')[0]) == pytest.approx(96)
     assert _area(model.by_type('IfcRoof')[0]) == pytest.approx(96)
     assert _area(model.by_type('IfcWall')[0]) == pytest.approx(240)
+
+
+def test_write_as_ifc_keeps_template_semantics(tmp_path: Path) -> None:
+    ifcopenshell = pytest.importorskip('ifcopenshell')
+    pytest.importorskip('ifccityjson.cityjson2ifc')
+    city = io.read_cityjson(TEST_FILES / 'surface_with_holes.city.json')
+    building = city.cityobjects['courtyard-building']
+    building.geometries = [GeometryInstance(building.geometries[0], TransformationMatrix())]
+    io.write_as_ifc(city, tmp_path / 'template.ifc')
+
+    model = ifcopenshell.open(str(tmp_path / 'template.ifc'))
+    assert [_area(model.by_type(name)[0]) for name in ('IfcSlab', 'IfcRoof', 'IfcWall')] == pytest.approx([96, 96, 240])

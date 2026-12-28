@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import numpy as np
 
 from .matrix import TransformationMatrix
@@ -165,11 +167,16 @@ class GeometryPrimitive(CityGeometry):
         """
         return self.primitive.get_vertices(flatten)
 
-    def duplicate(self) -> CityGeometry:
+    def duplicate(self) -> 'GeometryPrimitive':
         """
-        :return: A new GeometryPrimitive with a deep copy of the primitive
+        Copy the geometry with its semantics, material assignments and texture.
+
+        :return: GeometryPrimitive, new geometry with a deep copy of the primitive.
         """
-        return GeometryPrimitive(self.primitive.copy(), self.lod)
+        geometry = GeometryPrimitive(self.primitive.copy(), self.lod)
+        geometry.texture = deepcopy(self.texture)
+        geometry.material_value_themes = self.material_value_themes.copy()
+        return geometry
 
     def get_origin(self) -> Vertex:
         """
@@ -253,9 +260,9 @@ class GeometryInstance(CityGeometry):
         Will apply the transformation matrix to the geometry primitive in the template
         :return: GeometryPrimitive
         """
-        primitive = self.geometry.primitive.copy()
-        primitive.transform(self.matrix)
-        return GeometryPrimitive(primitive, self.geometry.lod)
+        geometry = self.geometry.duplicate()
+        geometry.primitive.transform(self.matrix)
+        return geometry
 
     def surface_count(self) -> int:
         """

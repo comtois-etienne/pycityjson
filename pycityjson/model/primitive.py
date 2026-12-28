@@ -1,7 +1,7 @@
 # https://www.cityjson.org/dev/geom-arrays/
 
 
-from copy import copy
+from copy import copy, deepcopy
 
 import numpy as np
 
@@ -92,10 +92,13 @@ class Primitive:
 
     def copy(self) -> 'Primitive':
         """
-        Deep copy of the primitive
-        :return: a new instance of the primitive with a deep copy of the children
+        Deep copy of the primitive with its type and semantics.
+        The materials are not copied: they stay shared with the city.
+
+        :return: Primitive, new instance with a deep copy of the children.
         """
-        return self.__class__([child.copy() for child in self.children])
+        materials = [material for surface in self.get_surfaces() or [] for material in surface.get_materials().values()]
+        return deepcopy(self, {id(material): material for material in materials})
 
     def add_child(self, child: 'Primitive') -> None:
         """
