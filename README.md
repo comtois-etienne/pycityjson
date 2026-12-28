@@ -61,6 +61,13 @@ Endpoints: `POST/GET /cities`, `GET/DELETE /cities/{id}`, `GET /cities/{id}/city
 `GET /cities/{id}/objects?type=&attribute=&value=`, `GET/PATCH/DELETE /cities/{id}/objects/{oid}`,
 `POST /cities/{id}/objects/{oid}/transform` (`translate`, `scale`, `rotate{x,y,z}`).
 
+# Conda
+Create the development environment from [`environment.yml`](environment.yml):
+```sh
+conda env create -f environment.yml
+conda activate pycityjson
+```
+
 # Specifications
 https://www.cityjson.org/specs/2.0.1/
 
