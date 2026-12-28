@@ -1,0 +1,74 @@
+from typing import TYPE_CHECKING
+
+from ifccityjson.cityjson2ifc import Cityjson2ifc
+from ifccityjson.cityjson2ifc.geometry import GeometryIO
+
+if TYPE_CHECKING:
+    import ifcopenshell
+    from cjio.models import Geometry
+
+
+class _ScaledGeometryIO(GeometryIO):
+    """GeometryIO that also applies the CityJSON scale to MultiPoint geometries."""
+
+    def create_IFC_cartesian_point_list3D(
+        self,
+        IFC_model: 'ifcopenshell.file',
+        geometry: 'Geometry',
+    ) -> 'ifcopenshell.entity_instance':
+        """
+        Create the IFC point list of a MultiPoint geometry.
+
+        :param IFC_model: ifcopenshell.file, model receiving the point list.
+        :param geometry: Geometry, MultiPoint with untransformed coordinates.
+        :return: ifcopenshell.entity_instance, IfcCartesianPointList3D with scaled coordinates.
+        """
+        scale = self.scale or (1.0, 1.0, 1.0)
+        points = [[float(value) * factor for value, factor in zip(point, scale)] for point in geometry.boundaries]
+        return IFC_model.create_entity('IfcCartesianPointList3D', points)
+
+
+class _CityConverter(Cityjson2ifc):
+    """Cityjson2ifc that keeps the CityJSON translation when there is no reference system."""
+
+    def __init__(self) -> None:
+        """
+        Initialize the converter with the scaled geometry writer.
+        """
+        super().__init__()
+        self.geometry = _ScaledGeometryIO()
+
+    def create_IFC_classes(self) -> None:
+        """
+        Create the IFC products and place them when no IfcMapConversion holds the translation.
+        """
+        super().create_IFC_classes()
+        if not self.IFC_model.by_type('IfcMapConversion'):
+            self._place_products()
+
+    def _create_placement(
+        self,
+        coordinates: tuple[float, float, float],
+        relative_to: 'ifcopenshell.entity_instance | None' = None,
+    ) -> 'ifcopenshell.entity_instance':
+        """
+        Create an unrotated local placement.
+
+        :param coordinates: tuple[float, float, float], origin of the placement in metres.
+        :param relative_to: ifcopenshell.entity_instance | None, parent placement.
+        :return: ifcopenshell.entity_instance, the created IfcLocalPlacement.
+        """
+        point = self.IFC_model.create_entity('IfcCartesianPoint', coordinates)
+        axis = self.IFC_model.create_entity('IfcAxis2Placement3D', Location=point)
+        return self.IFC_model.create_entity('IfcLocalPlacement', PlacementRelTo=relative_to, RelativePlacement=axis)
+
+    def _place_products(self) -> None:
+        """
+        Put the CityJSON translation on the IfcSite and place every other product relative to it.
+        """
+        translation = self.properties['local_translation']
+        origin = tuple(float(translation[key]) for key in ('Eastings', 'Northings', 'OrthogonalHeight'))
+        self.IFC_site.ObjectPlacement = self._create_placement(origin)
+        for product in self.IFC_model.by_type('IfcProduct'):
+            if product.ObjectPlacement is None:
+                product.ObjectPlacement = self._create_placement((0.0, 0.0, 0.0), self.IFC_site.ObjectPlacement)

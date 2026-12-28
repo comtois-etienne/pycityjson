@@ -27,7 +27,7 @@ def test_write_as_ifc_converts_in_memory(
 
     def convert(converter: 'Cityjson2ifc', city_model: 'CityJSON') -> None:
         assert city_model.j['metadata'] == city.metadata
-        assert city_model.is_transformed is False
+        assert city_model.is_transformed is True
         assert converter.properties['name_attribute'] == 'name'
         assert converter.properties['lod'] == '1.2'
         assert converter.properties['split'] is False

@@ -24,7 +24,8 @@ def write_as_ifc(
     :param lod: optional LoD value to export.
     """
     from cjio.cityjson import CityJSON
-    from ifccityjson.cityjson2ifc import Cityjson2ifc
+
+    from ._ifc_converter import _CityConverter
 
     output_path = Path(file_path)
     with tempfile.TemporaryDirectory(dir=output_path.parent) as temporary_directory:
@@ -32,7 +33,9 @@ def write_as_ifc(
         cityjson = CitySerializer(deepcopy(city)).serialize(purge_vertices=False)
         city_model = CityJSON(j=cityjson)
         city_model.load_from_j(transform=False)
-        converter = Cityjson2ifc()
+        # The vertices stay relative to the origin: the converter applies the scale and keeps the translation.
+        city_model.is_transformed = True
+        converter = _CityConverter()
         converter.configuration(
             file_destination=str(ifc_path),
             name_attribute=name,
