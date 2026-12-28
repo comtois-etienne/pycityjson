@@ -1,6 +1,8 @@
 -r requirements.txt
 
-ipykernel>=6.29.5,<7.0.0
+# tornado (through ipykernel) only has its security fixes on Python 3.11+
+ipykernel>=6.29.5,<7.0.0; python_version >= '3.11'
+tornado>=6.6.1,<7.0.0; python_version >= '3.11'
 ruff>=0.6.7,<1.0.0
-pytest>=8.3.3,<9.0.0
+pytest>=9.0.3,<10.0.0
 pytest-unordered>=0.6.1,<1.0.0
