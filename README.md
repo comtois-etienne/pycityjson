@@ -37,7 +37,7 @@ Exporting CityJSON to IFC uses the [IfcCityJSON](https://docs.ifcopenshell.org/i
 pip install ifccityjson
 ```
 ```py
-cjio.write_as_ifc(city, 'railway.ifc', name='identificatie')
+cjio.write_as_ifc(city, 'railway.ifc', name='identificatie', project_name='Railway')  # project_name is 'CityJSON' by default
 ```
 
 # JavaScript / HTTP API

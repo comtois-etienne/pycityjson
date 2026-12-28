@@ -27,6 +27,7 @@ def write_as_ifc(
     *,
     name: str | None = None,
     lod: str | None = None,
+    project_name: str = 'CityJSON',
 ) -> None:
     """
     Export a City object to an IFC file using IfcCityJSON.
@@ -35,6 +36,7 @@ def write_as_ifc(
     :param file_path: path to the output IFC file.
     :param name: CityObject attribute to use for IFC names.
     :param lod: optional LoD value to export.
+    :param project_name: string, name of the IfcProject.
     """
     from cjio.cityjson import CityJSON
 
@@ -54,6 +56,7 @@ def write_as_ifc(
             name_attribute=name,
             split=False,
             lod=lod,
+            name_project=project_name,
         )
         converter.convert(city_model)
         ifc_path.replace(output_path)

@@ -228,3 +228,14 @@ def test_write_as_ifc_keeps_template_semantics(tmp_path: Path) -> None:
 
     model = ifcopenshell.open(str(tmp_path / 'template.ifc'))
     assert [_area(model.by_type(name)[0]) for name in ('IfcSlab', 'IfcRoof', 'IfcWall')] == pytest.approx([96, 96, 240])
+
+
+@pytest.mark.parametrize(('options', 'expected'), [({}, 'CityJSON'), ({'project_name': 'Railway'}, 'Railway')])
+def test_write_as_ifc_names_project(tmp_path: Path, options: dict[str, str], expected: str) -> None:
+    ifcopenshell = pytest.importorskip('ifcopenshell')
+    pytest.importorskip('ifccityjson.cityjson2ifc')
+    city = io.read_cityjson(TEST_FILES / 'surface_with_holes.city.json')
+    io.write_as_ifc(city, tmp_path / 'project.ifc', **options)
+
+    model = ifcopenshell.open(str(tmp_path / 'project.ifc'))
+    assert [project.Name for project in model.by_type('IfcProject')] == [expected]
