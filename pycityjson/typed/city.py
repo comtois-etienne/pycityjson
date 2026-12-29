@@ -391,16 +391,6 @@ class TypedCity:
             return value
         return str(rounded).removesuffix('.0') if isinstance(value, str) else rounded
 
-    def _new_attribute_value(self, kind: str, value: Any) -> Any:
-        """
-        Validate the value given to every object when an attribute is created.
-
-        :param kind: attribute type.
-        :param value: value to store, in base units.
-        :return: value to store.
-        """
-        return self._stored_value(kind, value)
-
     def add_object_type(self, object_type: str) -> None:
         """
         Enable a CityObject type.
@@ -596,7 +586,7 @@ class TypedCity:
         """
         if attribute_type not in self.attribute_types:
             raise TypedCityError('Invalid attribute type')
-        value = self._new_attribute_value(attribute_type, value)
+        value = self._stored_value(attribute_type, value)
         attribute_id = self._add_attribute(PROJECT_TYPE, name)
         self._set_new_attribute_type(attribute_id, attribute_type)
         self.city.metadata[attribute_id] = value
@@ -662,7 +652,7 @@ class TypedCity:
             raise TypedCityError('Invalid object type')
         if attribute_type not in self.attribute_types:
             raise TypedCityError('Invalid attribute type')
-        value = self._new_attribute_value(attribute_type, value)
+        value = self._stored_value(attribute_type, value)
         attribute_id = self._add_attribute(object_type, name)
         self._set_new_attribute_type(attribute_id, attribute_type)
         for obj in self.objects(object_type):
@@ -701,21 +691,6 @@ class TypedCity:
         :param instance_attributes: list | None, attributes with an `id`, a `name`, a `value` and a `type`.
         :return: CityObject, added object.
         """
-        self._assign_attributes(cityobject, attributes, instance_attributes)
-        self.city.cityobjects.add_cityobject(cityobject)
-        return cityobject
-
-    def _assign_attributes(
-        self, cityobject: CityObject, attributes: dict[str, Any] | None, instance_attributes: list | None,
-    ) -> None:
-        """
-        Validate and store the attributes of an object that is not in the city yet.
-
-        :param cityobject: CityObject, new object of an enabled type.
-        :param attributes: dict[str, Any] | None, values in base units by attribute ID.
-        :param instance_attributes: list | None, attributes with an `id`, a `name`, a `value` and a `type`.
-        :return: None.
-        """
         if cityobject.type not in self.object_types():
             raise TypedCityError('Unsupported object type')
         instances = self._validate_instance_attributes(instance_attributes if instance_attributes is not None else [])
@@ -727,6 +702,8 @@ class TypedCity:
             if key not in cityobject.attributes:
                 cityobject.set_attribute(key, '')
         self._assign_instance_attributes(cityobject, instances)
+        self.city.cityobjects.add_cityobject(cityobject)
+        return cityobject
 
     def remove_cityobject(self, uuid: str) -> None:
         """
