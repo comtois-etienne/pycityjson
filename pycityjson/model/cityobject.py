@@ -7,9 +7,9 @@ from pycityjson.guid import guid, is_guid
 
 from ._attribute import _to_attribute_value
 from ._distance import DistanceMode, _distance_to_edges, _get_edges
-from .geometry import CityGeometry
+from .geometry import ORIGIN_LOD, CityGeometry, GeometryPrimitive
 from .matrix import TransformationMatrix
-from .primitive import _bounding_box_from_vertices, _coordinate_in_bounding_box
+from .primitive import MultiPoint, Point, _bounding_box_from_vertices, _coordinate_in_bounding_box
 from .vertices import Vertex
 
 
@@ -175,16 +175,16 @@ class CityObject:
 
     def set_lod(self, lod: str | int) -> None:
         """
-        Set the LoD of every geometry in this object.
+        Set the LoD of every geometry in this object, except its origin.
 
         :param lod: level of detail to assign.
         """
-        for geometry in self.geometries:
+        for geometry in self._get_shapes():
             geometry.set_lod(lod)
 
     def at_lod(self, lod: str | int) -> 'CityObject':
         """
-        Return a copy containing only geometries at the requested LoD.
+        Return a copy containing only the origin and the geometries at the requested LoD.
 
         :param lod: level of detail to keep.
         :return: filtered CityObject copy.
@@ -192,7 +192,7 @@ class CityObject:
         geometries = [
             geometry.duplicate()
             for geometry in self.geometries
-            if geometry.get_lod() == str(lod)
+            if geometry.get_lod() in (str(lod), ORIGIN_LOD)
         ]
         return CityObject(
             self.cityobjects,
@@ -205,13 +205,54 @@ class CityObject:
             uuid=self.uuid(),
         )
 
+    def _get_shapes(self) -> list[CityGeometry]:
+        """
+        Get the geometries that describe the object, without its origin.
+
+        :return: list[CityGeometry], geometries of the object.
+        """
+        return [geometry for geometry in self.geometries if geometry.get_lod() != ORIGIN_LOD]
+
+    def get_origin(self) -> Vertex | None:
+        """
+        Get the anchor point of the object: the point of its geometry at LoD `origin`.
+
+        :return: Vertex | None, absolute coordinates in meters, or None without this geometry.
+        """
+        origin = self.get_origin_geometry()
+        return None if origin is None else origin.get_vertices(flatten=True)[0]
+
+    def get_origin_geometry(self) -> CityGeometry | None:
+        """
+        Get the geometry that holds the anchor point of the object.
+
+        :return: CityGeometry | None, geometry at LoD `origin`, or None.
+        """
+        return next((geometry for geometry in self.geometries if geometry.get_lod() == ORIGIN_LOD), None)
+
+    def set_origin(self, vertex: Vertex, move_geometries: bool = True) -> None:
+        """
+        Move the anchor point of the object, or create it.
+
+        :param vertex: Vertex, absolute coordinates in meters.
+        :param move_geometries: bool, move the geometries with an existing anchor point, or leave them in place.
+        """
+        origin = self.get_origin_geometry()
+        if origin is None:
+            self.geometries.append(GeometryPrimitive(MultiPoint([Point(*vertex)]), ORIGIN_LOD))
+            return
+        vector = [new - old for new, old in zip(vertex, self.get_origin())]
+        for geometry in self.geometries if move_geometries else [origin]:
+            geometry.transform(TransformationMatrix().translate(vector), [0, 0, 0])
+        _ = self.set_geographical_extent()
+
     def get_vertices(self, flatten=False) -> list:
         """
-        Returns the vertices of all the geometries of the CityObject.
+        Returns the vertices of all the geometries of the CityObject, without its origin.
         :param flatten: if True, the vertices are returned as a single list of vertices. If False, the vertices are returned as the boundaries of the geometries.
         """
         vertices = []
-        for g in self.geometries:
+        for g in self._get_shapes():
             if flatten:
                 vertices += g.get_vertices(flatten)
             else:
@@ -245,7 +286,7 @@ class CityObject:
             return _coordinate_in_bounding_box(coordinate, self.get_bounding_box())
         return any(
             geometry.is_coordinate_inside(coordinate)
-            for geometry in self.geometries
+            for geometry in self._get_shapes()
         )
 
     def _get_measured_geometries(self) -> list[CityGeometry]:
@@ -254,10 +295,19 @@ class CityObject:
 
         :return: list[CityGeometry], geometries of the object or of its descendants.
         """
-        if self.geometries:
-            return self.geometries
-        children = [child for child in self.children if isinstance(child, CityObject)]
-        return [geometry for child in children for geometry in child._get_measured_geometries()]
+        measured: list[CityGeometry] = []
+        seen: set[int] = set()
+        pending: list[CityObject] = [self]
+        while pending:
+            cityobject = pending.pop(0)
+            if id(cityobject) in seen:
+                continue
+            seen.add(id(cityobject))
+            shapes = cityobject._get_shapes()
+            measured += shapes
+            if not shapes:
+                pending += [child for child in cityobject.children if isinstance(child, CityObject)]
+        return measured
 
     def get_center(self) -> Vertex | None:
         """
@@ -304,7 +354,7 @@ class CityObject:
         """
         if overwrite is False and self.geo_extent is not None:
             return self.geo_extent
-        if len(self.geometries) == 0:
+        if len(self._get_shapes()) == 0:
             return None
 
         vertices = np.array(self.get_vertices(flatten=True))
@@ -357,11 +407,15 @@ class CityObject:
 
     def transform(self, matrix: TransformationMatrix, center: Vertex = None) -> None:
         """
-        The center by default is the center of the geographical extent at ground level.
+        The center by default is the origin of the object, or the center of its geographical extent at ground level.
         The center of an instance geometry is used if it exists so the transformations are consistent.
         :param matrix: the transformation matrix to apply to all the geometries
         :param center: the center from which the transformation is applied
         """
+        origin = self.get_origin()
+        if center is None and origin is not None:
+            self._transform_around_origin(matrix, origin)
+            return
         if center is None:
             # default center if no center is given
             geo_extent = self.set_geographical_extent()
@@ -378,6 +432,24 @@ class CityObject:
 
         for geometry in self.geometries:
             geometry.transform(matrix, center)
+        _ = self.set_geographical_extent()
+
+    def _transform_around_origin(self, matrix: TransformationMatrix, origin: Vertex) -> None:
+        """
+        Transform all the geometries around the anchor point of the object.
+
+        :param matrix: TransformationMatrix, transformation to apply.
+        :param origin: Vertex, anchor point.
+        """
+        rotation = matrix.recenter()
+        for geometry in self.geometries:
+            position = geometry.get_origin() if geometry.is_geometry_instance() else origin
+            geometry.transform(matrix, origin)
+            # An instance turns around its own position, which must also turn around the anchor point.
+            offset = [value - anchor for value, anchor in zip(position, origin)]
+            if any(offset):
+                shift = [new - old for new, old in zip(rotation.reproject_vertex(offset), offset)]
+                geometry.matrix = geometry.matrix.translate(shift)
         _ = self.set_geographical_extent()
 
     def to_geometry_primitive(self) -> None:

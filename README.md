@@ -72,7 +72,7 @@ cjio.write_as_cityjson(typed.city, 'typed.city.json')
 
 Measurements are stored in metric base units (m, m², s, ...). Attribute types and units are listed in [`pycityjson/typed/units.py`](pycityjson/typed/units.py), and `set_unit_setting` selects the unit used to write each type.
 
-`to_untyped` returns a separate regular `City`, with attributes such as `"Height (<ID>)": "2400 mm"`. Image attributes, textures and members starting with `+` are left out :
+`to_untyped` returns a separate regular `City`, with attributes such as `"Height (<ID>)": "2400 mm"`. Image attributes, textures, anchor points and members starting with `+` are left out :
 ```py
 cjio.write_as_cityjson(typed.to_untyped(), 'regular.city.json')
 ```
@@ -85,6 +85,30 @@ typed = TypedCity.from_untyped(city, {'<ID>': 'Distance'})                      
 ```
 A regular file does not name the types, so they are read from the values and their units: `"2400 mm"` is a `Length`, `"12 m²"` an `Area`, `"12"` an `Integer`. `Length` and `Distance` share their units: `m` is read as a `Distance` and the others as a `Length`. An attribute without values is `Text`. An attribute that only one of several objects of a type has is an instance attribute.
 
+### Dimensions
+Values are always saved in base units (meters for lengths). `get_dimension` and `set_dimension` use the unit of the project, so changing this unit does not change the saved values. `set_attribute` and the `attributes` of an object stay in base units.
+```py
+typed.set_unit_setting('Length', {'system': 'metric', 'unit': 'mm', 'decimalPlaces': 0, 'fullPrecision': False, 'currency': ''})
+typed.set_dimension(room.uuid(), height, 2400)                                   # saved as 2.4
+typed.get_dimension(room.uuid(), height)                                         # 2400
+```
+Without a setting, `Length` uses `mm` and the other types their first metric unit. `typed.unit('Length')` returns the unit in use.
+
+### Anchor point
+Every object of a typed city has a geometry at LoD `origin`: a point used as the center of `CityObject.transform`. An object without one gets it at the minimum corner of its bounding cube when the city is opened or the object is added, or at `[0, 0, 0]` when neither the object nor its children have a geometry.
+```py
+typed.get_origin(room.uuid())
+typed.set_origin(room.uuid(), [5000, 0, 0])                                      # moves the geometries too
+typed.set_origin(room.uuid(), [5000, 0, 0], move_geometries=False)               # moves the anchor point only
+typed.add_geometry(room.uuid(), geometry)                                        # placed from the anchor point
+vertices = typed.get_vertices(room.uuid(), lod='1')                              # distinct vertices, from the anchor point
+typed.set_vertex(room.uuid(), 0, [0, 0, 100], lod='1')
+typed.set_vertices(room.uuid(), vertices, lod='1')
+typed.get_vertices(room.uuid(), mode='absolute')                                 # city coordinates
+```
+Coordinates are given in the `Length` unit of the project. `mode` is `relative` (default) or `absolute`. The file always holds absolute coordinates in meters, so other CityJSON software shows the objects at the right place. Its precision is one millimeter by default, and becomes one micrometer when a coordinate needs it. The anchor points are left out of `to_untyped`, IFC and OBJ files.
+
+### Stored keys
 The declarations are stored in the file with keys starting with `+` :
 
 | Location | Key | Content |

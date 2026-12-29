@@ -1,7 +1,7 @@
 from .appearance import Color, Material, Materials, Texture
 from .city import City
 from .cityobject import CityObject, CityObjectGroup, CityObjects
-from .geometry import CityGeometry, GeometryInstance, GeometryPrimitive
+from .geometry import ORIGIN_LOD, CityGeometry, GeometryInstance, GeometryPrimitive
 from .matrix import TransformationMatrix, Vector
 from .primitive import (
     MultiLineString,
@@ -17,6 +17,7 @@ from .template import GeometryTemplates
 from .vertices import Vertex, Vertices
 
 __all__ = [
+    'ORIGIN_LOD',
     'City',
     'Vertices',
     'Vertex',

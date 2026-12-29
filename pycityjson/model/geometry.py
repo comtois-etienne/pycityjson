@@ -6,6 +6,9 @@ from .matrix import TransformationMatrix
 from .primitive import MultiLineString, Primitive
 from .vertices import Vertex
 
+# LoD of the geometry that holds the anchor point of an object, instead of a shape.
+ORIGIN_LOD = 'origin'
+
 
 class CityGeometry:
     def transform(self, matrix: TransformationMatrix, center=None) -> None:

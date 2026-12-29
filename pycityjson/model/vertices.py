@@ -12,11 +12,14 @@ class Vertices:
     Will round the given vertices.
     """
 
-    def __init__(self, vertices: list[Vertex] = None, precision: int = 3, start_index: int = 0):
+    def __init__(
+        self, vertices: list[Vertex] = None, precision: int = 3, start_index: int = 0, keep_duplicates: bool = False,
+    ):
         """
         :param vertices: Initial vertices of the collection
         :param precision: the number of decimal places to round the vertices. Must be a positive integer [0, infinity]
         :param start_index: start index for the vertices (zero based by default)
+        :param keep_duplicates: keep the initial vertices that are repeated, so that the indices of a file stay valid
         """
         self.start_index = start_index
         self.__precision = precision
@@ -27,7 +30,10 @@ class Vertices:
         vertices = vertices if vertices is not None else []
 
         for vertex in vertices:
-            self.add(vertex)
+            if keep_duplicates and vertex in self:
+                self.__vertices.append(vertex)
+            else:
+                self.add(vertex)
 
     def __getitem__(self, item: Vertex | int) -> Vertex | None:
         """
@@ -127,9 +133,9 @@ class Vertices:
     def __vertex_to_string(vertex: Vertex) -> str:
         """
         Used to store the vertices in a dictionary for performance reasons
-        :param vertex: Vertex to convert to a string in the format 'x y z'
+        :param vertex: Vertex to convert to a string in the format 'x y z'. Integers and floats give the same string
         """
-        return f'{vertex[0]} {vertex[1]} {vertex[2]}'
+        return ' '.join(str(float(coord) + 0.0) for coord in vertex)
 
     @staticmethod
     def __string_to_vertice(string: str) -> Vertex:

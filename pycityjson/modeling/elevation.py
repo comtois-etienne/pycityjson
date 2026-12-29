@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from pycityjson.model import CityObject, GeometryPrimitive
+from pycityjson.model import ORIGIN_LOD, CityObject, GeometryPrimitive
 
 
 def elevation_at_coordinate(
@@ -68,7 +68,7 @@ def _select_geometries(
     geometries = [
         geometry
         for geometry in ground_surface_object.geometries
-        if isinstance(geometry, GeometryPrimitive) and geometry.lod != 'origin'
+        if isinstance(geometry, GeometryPrimitive) and geometry.lod != ORIGIN_LOD
     ]
     if lod != 'highest':
         return [geometry for geometry in geometries if geometry.lod == str(lod)]

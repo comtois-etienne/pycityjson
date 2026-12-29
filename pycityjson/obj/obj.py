@@ -244,7 +244,7 @@ class WavefrontObject:
     def from_city_object(cls, city_object: 'CityObject') -> 'WavefrontObject':
         """Convert a CityJSON object to its Wavefront representation."""
         groups: list[WavefrontGroup] = []
-        for geometry in city_object.geometries:
+        for geometry in city_object._get_shapes():
             primitive = geometry.to_geometry_primitive()
             faces = [
                 face

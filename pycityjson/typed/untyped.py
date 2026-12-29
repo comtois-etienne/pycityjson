@@ -5,8 +5,9 @@ from collections.abc import Callable
 from typing import Any
 
 from pycityjson.io import CitySerializer
-from pycityjson.model import City, CityGeometry, GeometryPrimitive
+from pycityjson.model import ORIGIN_LOD, City, CityGeometry, GeometryPrimitive
 
+from .dimensions import _to_unit, _unit_setting
 from .error import TypedCityError
 from .keys import (
     ATTRIBUTE_TYPES_METADATA_KEY,
@@ -15,7 +16,7 @@ from .keys import (
     UNIT_SETTINGS_METADATA_KEY,
     attributes_metadata_key,
 )
-from .units import DISPLAY_DIGITS, NUMERIC_TYPES, UNIT_OPTIONS
+from .units import NUMERIC_TYPES, UNIT_OPTIONS
 
 # Values and their attribute types by attribute ID.
 ComputedValues = dict[str, tuple[Any, str]]
@@ -37,24 +38,6 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def _unit_setting(kind: str, settings: dict[str, Any]) -> dict[str, Any]:
-    """
-    Get the unit used to write the values of an attribute type.
-
-    :param kind: string, attribute type.
-    :param settings: dict[str, Any], unit settings of the city by attribute type.
-    :return: dict[str, Any], setting with its `system`, `unit` and `currency`.
-    """
-    systems = UNIT_OPTIONS.get(kind, {})
-    system = next(iter(systems), '')
-    units = systems.get(system, {})
-    unit = 'mm' if kind == 'Length' and 'mm' in units else next(iter(units), '')
-    setting = settings.get(kind, {'system': system, 'unit': unit, 'currency': '$' if kind == 'Currency' else ''})
-    if kind == 'Cost per Area':
-        return {**setting, 'currency': _unit_setting('Currency', settings)['currency']}
-    return setting
-
-
 def _format_value(value: Any, kind: str, settings: dict[str, Any]) -> Any:
     """
     Write a measurement or an amount with its unit. Other values are unchanged.
@@ -67,12 +50,9 @@ def _format_value(value: Any, kind: str, settings: dict[str, Any]) -> Any:
     if kind not in NUMERIC_TYPES or (kind not in UNIT_OPTIONS and kind != 'Currency') or value in ('', None):
         return value
     setting = _unit_setting(kind, settings)
-    factor = UNIT_OPTIONS[kind][setting['system']][setting['unit']] if kind in UNIT_OPTIONS else 1
-    number = float(value) / factor
+    number = _to_unit(float(value), kind, settings)
     if not math.isfinite(number):
         raise TypedCityError(f'Cannot export non-finite {kind} value.')
-    if factor != 1:
-        number = float(f'{number:.{DISPLAY_DIGITS}g}')
     text = str(number).removesuffix('.0')
     suffix = setting['currency'] if kind == 'Currency' else setting['unit']
     if kind == 'Cost per Area':
@@ -111,7 +91,7 @@ def _attributes(
 
 def _remove_images(city: City, skip_geometry: Callable[[CityGeometry], bool] | None) -> None:
     """
-    Remove the textures of a city, and the geometries that must not be converted.
+    Remove the textures of a city, the anchor points of its objects, and the geometries that must not be converted.
 
     :param city: City, city to change.
     :param skip_geometry: Callable | None, returns True for a geometry to leave out.
@@ -120,7 +100,7 @@ def _remove_images(city: City, skip_geometry: Callable[[CityGeometry], bool] | N
     for cityobject in city.cityobjects:
         geometries = []
         for geometry in cityobject.geometries:
-            if skip_geometry is not None and skip_geometry(geometry):
+            if geometry.get_lod() == ORIGIN_LOD or (skip_geometry is not None and skip_geometry(geometry)):
                 continue
             if isinstance(geometry, GeometryPrimitive):
                 geometry.texture = None
@@ -141,7 +121,7 @@ def create_untyped_cityjson(
     """
     Convert a typed city to a regular CityJSON document.
     Attributes are named `name (ID)` and measurements are written with their unit.
-    Image attributes, textures and every member starting with `+` are left out.
+    Image attributes, textures, anchor points and every member starting with `+` are left out.
 
     :param city: City, typed city, which is not modified.
     :param computed_values: dict | None, values and types that replace the stored ones,

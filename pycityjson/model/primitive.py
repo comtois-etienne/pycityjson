@@ -739,3 +739,13 @@ class MultiSolid(Primitive):
             else:
                 surfaces.append(solid.get_surfaces(flatten))
         return surfaces
+
+
+def _points_in_primitive(primitive: Primitive) -> list[Point]:
+    """Return all Point instances contained by a primitive."""
+    if isinstance(primitive, Point):
+        return [primitive]
+    points: list[Point] = []
+    for child in primitive.children:
+        points.extend(_points_in_primitive(child))
+    return points
