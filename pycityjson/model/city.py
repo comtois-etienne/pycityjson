@@ -1,5 +1,6 @@
 from copy import deepcopy
 from decimal import Decimal
+from typing import Any
 
 from .appearance import Materials, Texture
 from .cityobject import CityObject, CityObjects
@@ -87,14 +88,15 @@ class City:
         """
         self.cityobjects.remove_uuid_as_attribute()
 
-    def set_attribute(self, name: str, value='') -> None:
+    def set_attribute(self, name: str, value: Any = '', load_content: bool = False) -> None:
         """
         Set an attribute on all CityObjects.
 
         :param name: name of the attribute.
-        :param value: value to assign.
+        :param value: value to assign, stored literally by default.
+        :param load_content: bool, if True, `value` is a file path or an HTTP(S) URL and the name and data of the file are stored.
         """
-        self.cityobjects.set_attribute(name, value)
+        self.cityobjects.set_attribute(name, value, load_content)
 
     def set_lod(self, lod: str | int) -> None:
         """

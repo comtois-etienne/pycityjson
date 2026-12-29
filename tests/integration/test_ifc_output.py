@@ -239,3 +239,17 @@ def test_write_as_ifc_names_project(tmp_path: Path, options: dict[str, str], exp
 
     model = ifcopenshell.open(str(tmp_path / 'project.ifc'))
     assert [project.Name for project in model.by_type('IfcProject')] == [expected]
+
+
+def test_write_as_ifc_exports_loaded_file(tmp_path: Path) -> None:
+    ifcopenshell = pytest.importorskip('ifcopenshell')
+    pytest.importorskip('ifccityjson.cityjson2ifc')
+    city = io.read_cityjson(TEST_FILES / 'surface_with_holes.city.json')
+    building = city.cityobjects['wall-with-openings']
+    building.set_attribute('photo', TEST_FILES / 'capsule' / 'capsule0.jpg', load_content=True)
+    io.write_as_ifc(city, tmp_path / 'photo.ifc')
+
+    properties = ifcopenshell.open(str(tmp_path / 'photo.ifc')).by_type('IfcPropertySingleValue')
+    values = {item.Name: (item.NominalValue.is_a(), item.NominalValue.wrappedValue) for item in properties}
+    photo = building.get_attribute('photo')
+    assert values == {'photo.name': ('IfcLabel', photo['name']), 'photo.data': ('IfcText', photo['data'])}

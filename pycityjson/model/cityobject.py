@@ -1,11 +1,11 @@
-import os
 from copy import deepcopy
+from typing import Any
 
 import numpy as np
 
 from pycityjson.guid import guid, is_guid
 
-from ._image import _image_to_attribute
+from ._attribute import _to_attribute_value
 from .geometry import CityGeometry
 from .matrix import TransformationMatrix
 from .primitive import _bounding_box_from_vertices, _coordinate_in_bounding_box
@@ -73,27 +73,20 @@ class CityObject:
         """
         return self.attributes[str(key)] if str(key) in self.attributes else None
 
-    def set_attribute(self, key: str, value='') -> None:
+    def set_attribute(self, key: str, value: Any = '', load_content: bool = False) -> None:
         """
         The value of the attribute is stored in a dictionary.
         If the key already exists, the value is overwritten.
         The key 'uuid' is reserved for the uuid of the CityObject and can be changed.
         :param key: the key of the attribute
-        :param value: the value of the attribute
+        :param value: the value of the attribute, stored literally by default
+        :param load_content: bool, if True, `value` is a file path or an HTTP(S) URL and the name and data of the file are stored.
         """
+        value = _to_attribute_value(value, load_content)
         self.attributes[str(key)] = value
         if key == 'uuid':
             self.__uuid = value
             self.attributes['uuid'] = value
-
-    def set_image_attribute(self, key: str, image: str | os.PathLike[str]) -> None:
-        """
-        Store an image in an attribute. A URL is kept as is and is not downloaded. A file is stored as base64.
-
-        :param key: string, key of the attribute.
-        :param image: string or PathLike, URL or path of the image.
-        """
-        self.set_attribute(key, _image_to_attribute(image))
 
     def set_uuid(self, uuid: str | None = None) -> None:
         """
@@ -450,15 +443,17 @@ class CityObjects:
         for city_object in self.__cityobjects:
             city_object.remove_uuid_as_attribute()
 
-    def set_attribute(self, name: str, value='') -> None:
+    def set_attribute(self, name: str, value: Any = '', load_content: bool = False) -> None:
         """
         Set an attribute on all CityObjects.
 
         :param name: name of the attribute.
-        :param value: value to assign.
+        :param value: value to assign, stored literally by default.
+        :param load_content: bool, if True, `value` is a file path or an HTTP(S) URL and the name and data of the file are stored.
         """
+        value = _to_attribute_value(value, load_content)
         for city_object in self.__cityobjects:
-            city_object.set_attribute(name, value)
+            city_object.set_attribute(name, deepcopy(value) if load_content else value)
 
     def set_lod(self, lod: str | int) -> None:
         """

@@ -22,10 +22,10 @@ matrix = cj.TransformationMatrix().translate((0, 0, 12))
 cityobject.transform(matrix)
 ```
 
-Storing an image in an attribute, from a URL or from a file (embedded as a base64 data URL) :  
+Setting an attribute, literally or with the content of a file (path or URL) :  
 ```py
-cityobject.set_image_attribute('photo', 'https://example.com/tree.jpg')
-cityobject.set_image_attribute('photo', 'images/tree.jpg')  # data:image/jpeg;base64,...
+cityobject.set_attribute('photo', 'images/tree.jpg')                     # 'images/tree.jpg'
+cityobject.set_attribute('photo', 'images/tree.jpg', load_content=True)  # {'name': 'tree.jpg', 'data': 'data:image/jpeg;base64,...'}
 ```
 
 Saving the modified CityJSON file :  
