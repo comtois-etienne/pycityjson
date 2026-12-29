@@ -54,6 +54,42 @@ pip install ifccityjson
 cjio.write_as_ifc(city, 'railway.ifc', name='identificatie', project_name='Railway')  # project_name is 'CityJSON' by default
 ```
 
+# Typed CityJSON
+A CityJSON project is either regular or typed. In a typed project, attributes are declared with a name, a type and a unit.
+`TypedCity` opens any `City`; a regular one becomes typed, with its object attributes declared as `Text`.
+```py
+from pycityjson.typed import TypedCity, is_typed
+
+is_typed(city)                                                                   # False for a regular CityJSON
+typed = TypedCity(city)                                                          # or TypedCity() for an empty project
+typed.add_object_type('BuildingRoom')
+height = typed.add_type_attribute('BuildingRoom', 'Height', attribute_type='Length')   # every BuildingRoom has it
+room = typed.add_cityobject(cj.CityObject(city.cityobjects, 'BuildingRoom'), {height: 2.4})
+typed.add_instance_attribute(room.uuid(), 'Glazing', 6, 'Area')                  # only this room has it
+typed.add_project_attribute('Budget', 100000, 'Currency')                        # stored in the metadata
+cjio.write_as_cityjson(typed.city, 'typed.city.json')
+```
+
+Measurements are stored in metric base units (m, m², s, ...). Attribute types and units are listed in [`pycityjson/typed/units.py`](pycityjson/typed/units.py), and `set_unit_setting` selects the unit used to write each type.
+
+`to_untyped` returns a separate regular `City`, with attributes such as `"Height (<ID>)": "2400 mm"`. Image attributes, textures and members starting with `+` are left out :
+```py
+cjio.write_as_cityjson(typed.to_untyped(), 'regular.city.json')
+```
+
+The declarations are stored in the file with keys starting with `+` :
+
+| Location | Key | Content |
+| --- | --- | --- |
+| `metadata` | `+ObjectTypes` | enabled CityObject types |
+| `metadata` | `+<Type>Attributes`, `+ProjectAttributes` | attribute names by attribute ID |
+| `metadata` | `+<Type>AttributesOrder`, `+ProjectAttributesOrder` | attribute IDs in order, where `""` is the object ID |
+| `metadata` | `+AttributeTypes` | attribute types by attribute ID |
+| `metadata` | `+UnitSettings` | unit and precision by attribute type |
+| `attributes` of an object | `+instanceAttributes` | names by attribute ID of the attributes that only this object has |
+
+Values are stored by attribute ID in the `attributes` of the objects, and in `metadata` for the project.
+
 # JavaScript / HTTP API
 Start the backend (stdlib only, CORS enabled):
 ```sh
