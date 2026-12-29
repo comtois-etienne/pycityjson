@@ -28,6 +28,14 @@ cityobject.set_attribute('photo', 'images/tree.jpg')                     # 'imag
 cityobject.set_attribute('photo', 'images/tree.jpg', load_content=True)  # {'name': 'tree.jpg', 'data': 'data:image/jpeg;base64,...'}
 ```
 
+Measuring the distance between objects and finding the closest one (horizontal, or in 3D with `use_z=True`) :  
+```py
+tree.distance_to(building, 'center_to_center')
+tree.distance_to(building, 'center_to_edge')  # default: center of the tree, closest edge of the building
+tree.distance_to(building, 'edge_to_center')  # closest edge of the tree, center of the building
+city.cityobjects.get_closest(tree, 'Building')
+```
+
 Saving the modified CityJSON file :  
 ```py
 cjio.write_as_cityjson(city, 'railway_modified.city.json', pretty=False, purge_vertices=True)
