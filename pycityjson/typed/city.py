@@ -1,0 +1,964 @@
+import base64
+import binascii
+import re
+from datetime import date
+from math import isfinite
+from typing import Any
+
+from pycityjson.guid import guid
+from pycityjson.io import CityParser, CitySerializer
+from pycityjson.model import City, CityObject
+from pycityjson.model.semantic import CITY_OBJECT_TYPES
+
+from .error import TypedCityError
+from .keys import (
+    ATTRIBUTE_TYPES_METADATA_KEY,
+    GUID_ATTRIBUTE_ID,
+    INSTANCE_ATTRIBUTES_KEY,
+    OBJECT_TYPES_METADATA_KEY,
+    PROJECT_TYPE,
+    UNIT_SETTINGS_METADATA_KEY,
+    attributes_metadata_key,
+)
+from .units import (
+    ATTRIBUTE_TYPES,
+    LEGACY_ATTRIBUTE_TYPES,
+    NUMERIC_TYPES,
+    PRECISION_TYPES,
+    STORED_DECIMALS,
+    UNIT_OPTIONS,
+)
+from .untyped import create_untyped_cityjson
+
+
+def is_typed(city: City) -> bool:
+    """
+    Check whether a city declares typed attributes.
+
+    :param city: City, typed or regular city.
+    :return: bool, True when the metadata holds the attributes of the project or of an object type.
+    """
+    metadata = city.metadata or {}
+    return any(attributes_metadata_key(kind) in metadata for kind in (PROJECT_TYPE, *CITY_OBJECT_TYPES))
+
+
+class TypedCity:
+    """
+    A city whose attributes are declared with a name, a type and a unit.
+    The declarations are stored in the metadata of the city, so it can be saved like any other city.
+    Opening a regular city declares its object attributes as Text attributes.
+    """
+
+    # Attribute types that can be declared. A subclass can add its own.
+    attribute_types: tuple[str, ...] = ATTRIBUTE_TYPES
+    # Object types enabled when the metadata does not list them.
+    undeclared_object_types: tuple[str, ...] = ()
+
+    def __init__(self, city: City | None = None):
+        """
+        Open a typed or regular city. The city is modified in place.
+
+        :param city: City, city to open, or None to create an empty one.
+        """
+        self.city: City = city if city is not None else self._new_city()
+        if not self.city.metadata:
+            self.city.metadata = {}
+        self._initialize_object_types()
+        self._migrated_guid_orders: set[str] = self._initialize_attributes()
+        self._initialize_unit_metadata()
+
+    # ---- loading ----
+
+    @staticmethod
+    def _new_city() -> City:
+        """
+        Create the city used when none is given.
+
+        :return: City, empty city without object types.
+        """
+        city = City()
+        city.metadata = {OBJECT_TYPES_METADATA_KEY: []}
+        return city
+
+    def _initialize_object_types(self) -> None:
+        """
+        Find the enabled object types and the metadata keys of their attributes.
+
+        :return: None.
+        """
+        metadata = self.city.metadata
+        declared_types = metadata.get(OBJECT_TYPES_METADATA_KEY)
+        if OBJECT_TYPES_METADATA_KEY in metadata and (
+            not isinstance(declared_types, list)
+            or not all(isinstance(kind, str) and kind in CITY_OBJECT_TYPES for kind in declared_types)
+            or len(set(declared_types)) != len(declared_types)
+        ):
+            raise TypedCityError('Invalid object type metadata')
+        self.attribute_metadata_keys: dict[str, str] = {PROJECT_TYPE: attributes_metadata_key(PROJECT_TYPE)}
+        initial_types = self.undeclared_object_types if declared_types is None else declared_types
+        self.attribute_metadata_keys.update({kind: attributes_metadata_key(kind) for kind in initial_types})
+        for kind in CITY_OBJECT_TYPES:
+            if kind not in self.attribute_metadata_keys and (
+                attributes_metadata_key(kind) in metadata or any(obj.type == kind for obj in self.city.cityobjects)
+            ):
+                if declared_types is not None:
+                    raise TypedCityError(f'Undeclared object type {kind}')
+                self.attribute_metadata_keys[kind] = attributes_metadata_key(kind)
+        self.attribute_order_metadata_keys: dict[str, str] = {
+            kind: f'{key}Order' for kind, key in self.attribute_metadata_keys.items()
+        }
+
+    def _initialize_attributes(self) -> set[str]:
+        """
+        Load the attribute declarations and declare the attributes that are not.
+
+        :return: set[str], object types whose order did not contain the GUID.
+        """
+        saved_orders = self._pop_saved_orders()
+        self._validate_definitions()
+        for attribute_id in self.attribute_definitions(PROJECT_TYPE):
+            self.city.metadata.setdefault(attribute_id, '')
+        for object_type in self.object_types():
+            for obj in self.objects(object_type):
+                self._declare_object_attributes(obj)
+        return self._initialize_orders(saved_orders, {})
+
+    def _pop_saved_orders(self) -> dict[str, Any]:
+        """
+        Take the attribute orders out of the metadata while the attributes are loaded.
+
+        :return: dict[str, Any], saved orders by object type.
+        """
+        metadata = self.city.metadata
+        return {
+            kind: metadata.pop(key) for kind, key in self.attribute_order_metadata_keys.items() if key in metadata
+        }
+
+    def _reserved_metadata_keys(self) -> tuple[str, ...]:
+        """
+        List the metadata keys that cannot be the ID of a project attribute.
+
+        :return: tuple[str, ...], reserved keys.
+        """
+        return (
+            *self.attribute_metadata_keys.values(), *self.attribute_order_metadata_keys.values(),
+            OBJECT_TYPES_METADATA_KEY, ATTRIBUTE_TYPES_METADATA_KEY, UNIT_SETTINGS_METADATA_KEY,
+        )
+
+    def _validate_definitions(self) -> set[str]:
+        """
+        Check that every attribute has a name and an ID used once in the city.
+
+        :return: set[str], attribute IDs in use.
+        """
+        seen: set[str] = set()
+        for key in self.attribute_metadata_keys.values():
+            schema = self.city.metadata.setdefault(key, {})
+            if not isinstance(schema, dict):
+                raise TypedCityError(f'Invalid attribute schema {key}')
+            for attribute_id, name in schema.items():
+                if (
+                    not isinstance(attribute_id, str) or not attribute_id
+                    or not isinstance(name, str) or not name.strip()
+                ):
+                    raise TypedCityError(f'Invalid attribute in {key}')
+                if attribute_id in seen or attribute_id == INSTANCE_ATTRIBUTES_KEY:
+                    raise TypedCityError(f'Attribute ID {attribute_id} is used by multiple classes')
+                if (
+                    key == self.attribute_metadata_keys[PROJECT_TYPE]
+                    and attribute_id in self._reserved_metadata_keys()
+                ):
+                    raise TypedCityError(f'Attribute ID {attribute_id} conflicts with attribute metadata')
+                seen.add(attribute_id)
+        self._validate_instance_definitions(seen)
+        return seen
+
+    def _validate_instance_definitions(self, seen: set[str]) -> None:
+        """
+        Check the instance attributes of every object.
+
+        :param seen: set[str], attribute IDs in use, completed with those of the instance attributes.
+        :return: None.
+        """
+        for obj in self.city.cityobjects:
+            for attribute_id, name in self.instance_definitions(obj).items():
+                if (
+                    not isinstance(attribute_id, str) or not attribute_id
+                    or attribute_id == INSTANCE_ATTRIBUTES_KEY or attribute_id in seen
+                ):
+                    raise TypedCityError(f'Conflicting instance attribute ID {attribute_id}')
+                self._check_attribute_name(name)
+                seen.add(attribute_id)
+
+    def _declare_object_attributes(self, cityobject: CityObject) -> None:
+        """
+        Declare the attributes that an object holds by name, and store their values by attribute ID.
+
+        :param cityobject: CityObject, object of an enabled type.
+        :return: None.
+        """
+        object_type = cityobject.type
+        instance_ids = self.instance_definitions(cityobject)
+        for key, value in list(cityobject.attributes.items()):
+            if (
+                key != INSTANCE_ATTRIBUTES_KEY
+                and key not in instance_ids
+                and key not in self.attribute_definitions(object_type)
+            ):
+                attribute_id = self._attribute_id_by_name(object_type, key)
+                if attribute_id in cityobject.attributes:
+                    raise TypedCityError(f'Conflicting values for attribute {key}')
+                cityobject.attributes[attribute_id] = value
+                del cityobject.attributes[key]
+
+    def _initialize_orders(self, saved_orders: dict[str, Any], primary: dict[str, str | None]) -> set[str]:
+        """
+        Restore the saved attribute orders and create the missing ones.
+
+        :param saved_orders: dict[str, Any], saved orders by object type.
+        :param primary: dict[str, str | None], attribute to put first in a created order, by object type.
+        :return: set[str], object types whose order did not contain the GUID.
+        """
+        migrated_guid_orders: set[str] = set()
+        for object_type in self.attribute_metadata_keys:
+            attribute_id = primary.get(object_type)
+            if object_type in saved_orders:
+                order = saved_orders[object_type]
+                if object_type != PROJECT_TYPE and isinstance(order, list) and GUID_ATTRIBUTE_ID not in order:
+                    order = [*order, GUID_ATTRIBUTE_ID]
+                    migrated_guid_orders.add(object_type)
+                self._validate_attribute_order(object_type, order)
+                order = list(order)
+            else:
+                order = list(self.attribute_definitions(object_type))
+                if attribute_id is not None:
+                    order.remove(attribute_id)
+                    order.insert(0, attribute_id)
+                if object_type != PROJECT_TYPE:
+                    order.append(GUID_ATTRIBUTE_ID)
+                    migrated_guid_orders.add(object_type)
+            self.city.metadata[self.attribute_order_metadata_keys[object_type]] = order
+        return migrated_guid_orders
+
+    # ---- object types, types and units ----
+
+    def object_types(self) -> list[str]:
+        """
+        List the enabled CityObject types.
+
+        :return: list[str], enabled types.
+        """
+        return [kind for kind in self.attribute_metadata_keys if kind != PROJECT_TYPE]
+
+    def _initialize_unit_metadata(self) -> None:
+        """
+        Initialize and validate attribute types and project unit settings.
+
+        :return: None.
+        """
+        types = self.city.metadata.setdefault(ATTRIBUTE_TYPES_METADATA_KEY, {})
+        settings = self.city.metadata.setdefault(UNIT_SETTINGS_METADATA_KEY, {})
+        if not isinstance(types, dict) or not all(
+            isinstance(key, str) and key and isinstance(value, str)
+            and value in (*self.attribute_types, *LEGACY_ATTRIBUTE_TYPES)
+            for key, value in types.items()
+        ):
+            raise TypedCityError('Invalid attribute type metadata')
+        for key, value in types.items():
+            types[key] = LEGACY_ATTRIBUTE_TYPES.get(value, value)
+        known_ids = {key for kind in self.attribute_metadata_keys for key in self.attribute_definitions(kind)}
+        known_ids.update(key for obj in self.city.cityobjects for key in self.instance_definitions(obj))
+        if not set(types).issubset(known_ids):
+            raise TypedCityError('Attribute type metadata refers to an unknown attribute')
+        if not isinstance(settings, dict):
+            raise TypedCityError('Invalid unit settings metadata')
+        for kind, setting in settings.items():
+            self._validate_unit_setting(kind, setting)
+
+    @staticmethod
+    def _validate_unit_setting(kind: str, setting: object) -> None:
+        """
+        Validate a unit and precision setting for an attribute type.
+
+        :param kind: attribute type.
+        :param setting: unit and precision settings.
+        :return: None.
+        """
+        if kind not in (*PRECISION_TYPES, 'Date') or not isinstance(setting, dict):
+            raise TypedCityError('Invalid unit setting')
+        places = setting.get('decimalPlaces')
+        if (set(setting) != {'system', 'unit', 'decimalPlaces', 'fullPrecision', 'currency'}
+                or not isinstance(places, int) or isinstance(places, bool) or not 0 <= places <= 15
+                or not isinstance(setting['fullPrecision'], bool)
+                or not isinstance(setting['currency'], str) or len(setting['currency']) > 3):
+            raise TypedCityError('Invalid unit setting')
+        options = UNIT_OPTIONS.get(kind)
+        if options:
+            if setting['system'] not in options or setting['unit'] not in options[setting['system']]:
+                raise TypedCityError('Invalid measurement unit')
+        elif setting['system'] != '' or setting['unit'] != '':
+            raise TypedCityError('This attribute type has no measurement unit')
+
+    def set_unit_setting(self, kind: str, setting: dict) -> None:
+        """
+        Save the display settings for an attribute type.
+
+        :param kind: attribute type.
+        :param setting: unit and precision settings.
+        :return: None.
+        """
+        self._validate_unit_setting(kind, setting)
+        self.city.metadata[UNIT_SETTINGS_METADATA_KEY][kind] = dict(setting)
+
+    def _attribute_type(self, attribute_id: str) -> str:
+        """
+        Return an attribute's type, defaulting legacy attributes to Text.
+
+        :param attribute_id: attribute identifier.
+        :return: attribute type.
+        """
+        return self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].get(attribute_id, 'Text')
+
+    def _set_new_attribute_type(self, attribute_id: str, kind: str) -> None:
+        """
+        Record an attribute's immutable type.
+
+        :param attribute_id: attribute identifier.
+        :param kind: attribute type.
+        :return: None.
+        """
+        if not isinstance(kind, str) or kind not in self.attribute_types:
+            raise TypedCityError('Invalid attribute type')
+        existing = self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].get(attribute_id)
+        if existing is not None and existing != kind:
+            raise TypedCityError('Attribute type cannot be changed')
+        self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY][attribute_id] = kind
+
+    def _validate_typed_value(self, kind: str, value: Any) -> None:
+        """
+        Validate typed attribute values.
+
+        :param kind: attribute type.
+        :param value: value to validate.
+        :return: None.
+        """
+        if value == '':
+            return
+        if kind == 'Object Reference':
+            if not isinstance(value, str) or self.city.cityobjects.get_by_uuid(value) is None:
+                raise TypedCityError('Object Reference attributes require an existing object GUID')
+        elif kind == 'Integer':
+            if isinstance(value, bool) or not re.fullmatch(r'-?\d+', str(value)):
+                raise TypedCityError('Integer attributes require a whole number')
+        elif kind in NUMERIC_TYPES:
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                raise TypedCityError('Numeric attributes require a number')
+            try:
+                number = float(value)
+            except (ValueError, OverflowError) as error:
+                raise TypedCityError('Numeric attributes require a number') from error
+            if not isfinite(number):
+                raise TypedCityError('Numeric attributes require a finite number')
+        elif kind == 'Date':
+            if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+                raise TypedCityError('Date attributes require a date in YYYY-MM-DD format')
+            try:
+                date.fromisoformat(value)
+            except ValueError as error:
+                raise TypedCityError('Date attributes require a valid date') from error
+        elif kind == 'Image':
+            if not isinstance(value, str):
+                raise TypedCityError('Image attributes require base64 text')
+            try:
+                base64.b64decode(value, validate=True)
+            except (ValueError, binascii.Error) as error:
+                raise TypedCityError('Image attributes require base64 text') from error
+
+    def _stored_value(self, kind: str, value: Any) -> Any:
+        """
+        Validate a value and round measurements to the stored precision.
+
+        :param kind: attribute type.
+        :param value: value to store, in base units.
+        :return: value to store; types without measurement units are unchanged.
+        """
+        self._validate_typed_value(kind, value)
+        if value == '' or kind not in NUMERIC_TYPES or kind not in UNIT_OPTIONS:
+            return value
+        number = float(value)
+        rounded = round(number, STORED_DECIMALS) + 0.0
+        if rounded == number:
+            return value
+        return str(rounded).removesuffix('.0') if isinstance(value, str) else rounded
+
+    def _new_attribute_value(self, kind: str, value: Any) -> Any:
+        """
+        Validate the value given to every object when an attribute is created.
+
+        :param kind: attribute type.
+        :param value: value to store, in base units.
+        :return: value to store.
+        """
+        return self._stored_value(kind, value)
+
+    def add_object_type(self, object_type: str) -> None:
+        """
+        Enable a CityObject type.
+
+        :param object_type: string, CityObject type to enable.
+        :return: None.
+        """
+        if object_type not in CITY_OBJECT_TYPES:
+            raise TypedCityError(f'Invalid CityObject type {object_type}')
+        if object_type in self.attribute_metadata_keys:
+            raise TypedCityError(f'CityObject type {object_type} already exists')
+        schema_key = attributes_metadata_key(object_type)
+        order_key = f'{schema_key}Order'
+        if schema_key in self.city.metadata or order_key in self.city.metadata:
+            raise TypedCityError(f'Metadata already exists for {object_type}')
+        self.attribute_metadata_keys[object_type] = schema_key
+        self.attribute_order_metadata_keys[object_type] = order_key
+        self.city.metadata[schema_key] = {}
+        self.city.metadata[order_key] = [GUID_ATTRIBUTE_ID]
+        if OBJECT_TYPES_METADATA_KEY in self.city.metadata:
+            self.city.metadata[OBJECT_TYPES_METADATA_KEY] = self.object_types()
+
+    def remove_object_type(self, object_type: str) -> None:
+        """
+        Disable a CityObject type that has no objects, and delete its attributes.
+
+        :param object_type: string, enabled CityObject type.
+        :return: None.
+        """
+        if object_type not in self.object_types():
+            raise TypedCityError(f'Invalid object type {object_type}')
+        if self.objects(object_type):
+            raise TypedCityError(f'Cannot remove {object_type} while objects of that type exist')
+        if OBJECT_TYPES_METADATA_KEY in self.attribute_definitions(PROJECT_TYPE):
+            raise TypedCityError(f'Attribute ID {OBJECT_TYPES_METADATA_KEY} conflicts with object type metadata')
+        for attribute_id in self.attribute_definitions(object_type):
+            self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].pop(attribute_id, None)
+        del self.city.metadata[self.attribute_metadata_keys.pop(object_type)]
+        del self.city.metadata[self.attribute_order_metadata_keys.pop(object_type)]
+        self.city.metadata[OBJECT_TYPES_METADATA_KEY] = self.object_types()
+
+    # ---- type and project attributes ----
+
+    def attribute_definitions(self, object_type: str) -> dict[str, str]:
+        """
+        Get the attributes of an object type.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :return: dict[str, str], attribute names by attribute ID.
+        """
+        if object_type not in self.attribute_metadata_keys:
+            raise TypedCityError(f'Invalid attribute class {object_type}')
+        return self.city.metadata[self.attribute_metadata_keys[object_type]]
+
+    def name_attribute(self, object_type: str) -> str | None:
+        """
+        Get the attribute that names the objects of a type: the first one in the order.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :return: str | None, attribute ID, or None without attributes.
+        """
+        order = self.attribute_order(object_type)
+        return next((attribute_id for attribute_id in order if attribute_id != GUID_ATTRIBUTE_ID), None)
+
+    def attribute_order(self, object_type: str) -> list[str]:
+        """
+        Get the order of the attributes. The GUID of the objects is an empty string.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :return: list[str], attribute IDs in order.
+        """
+        if object_type not in self.attribute_order_metadata_keys:
+            raise TypedCityError(f'Invalid attribute class {object_type}')
+        return self.city.metadata[self.attribute_order_metadata_keys[object_type]]
+
+    def _validate_attribute_order(self, object_type: str, order: Any) -> None:
+        """
+        Check that an order contains every attribute once.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param order: Any, attribute IDs in order.
+        :return: None.
+        """
+        if object_type not in self.attribute_metadata_keys:
+            raise TypedCityError(f'Invalid attribute class {object_type}')
+        expected = set(self.attribute_definitions(object_type))
+        if object_type != PROJECT_TYPE:
+            expected.add(GUID_ATTRIBUTE_ID)
+        if (
+            not isinstance(order, list)
+            or not all(isinstance(attribute_id, str) for attribute_id in order)
+            or len(order) != len(expected)
+            or len(set(order)) != len(order)
+            or set(order) != expected
+        ):
+            raise TypedCityError(f'Invalid attribute order for {object_type}')
+
+    def set_attribute_order(self, object_type: str, order: list[str]) -> None:
+        """
+        Reorder the attributes of an object type.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param order: list[str], every attribute ID in order.
+        :return: None.
+        """
+        if object_type != PROJECT_TYPE and isinstance(order, list) and GUID_ATTRIBUTE_ID not in order:
+            order = list(order)
+            position = self.attribute_order(object_type).index(GUID_ATTRIBUTE_ID)
+            order.insert(min(position, len(order)), GUID_ATTRIBUTE_ID)
+        self._validate_attribute_order(object_type, order)
+        self.city.metadata[self.attribute_order_metadata_keys[object_type]] = list(order)
+
+    def _add_attribute(self, object_type: str, name: str) -> str:
+        """
+        Declare an attribute without a type or values.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param name: string, name of the attribute.
+        :return: str, ID of the attribute.
+        """
+        name = self._check_attribute_name(name)
+        attribute_id = self.generate_attribute_ids(1)[0]
+        self.attribute_definitions(object_type)[attribute_id] = name
+        order = self.city.metadata.get(self.attribute_order_metadata_keys[object_type])
+        if order is not None:
+            # The first attribute goes before the GUID so that it names the objects.
+            order.insert(0 if order == [GUID_ATTRIBUTE_ID] else len(order), attribute_id)
+        return attribute_id
+
+    def generate_attribute_ids(self, count: int, excluded: list[str] | None = None) -> list[str]:
+        """
+        Generate attribute IDs that the city does not use.
+
+        :param count: integer, number of IDs.
+        :param excluded: list[str] | None, other IDs to avoid.
+        :return: list[str], new attribute IDs.
+        """
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise TypedCityError('Invalid attribute ID count')
+        if excluded is not None and (
+            not isinstance(excluded, list) or not all(isinstance(item, str) for item in excluded)
+        ):
+            raise TypedCityError('Invalid excluded attribute IDs')
+        used = set(self.city.metadata)
+        for kind in self.attribute_metadata_keys:
+            used.update(self.attribute_definitions(kind))
+        for obj in self.city.cityobjects:
+            used.update(obj.attributes)
+            used.update(self.instance_definitions(obj))
+        used.update(excluded or [])
+        used.add(INSTANCE_ATTRIBUTES_KEY)
+        result = []
+        while len(result) < count:
+            attribute_id = guid()
+            if attribute_id not in used:
+                used.add(attribute_id)
+                result.append(attribute_id)
+        return result
+
+    def _attribute_id_by_name(self, object_type: str, name: str) -> str:
+        """
+        Find an attribute by name, or declare it.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param name: string, name of the attribute.
+        :return: str, ID of the attribute.
+        """
+        name = self._check_attribute_name(name)
+        matches = [key for key, value in self.attribute_definitions(object_type).items() if value == name]
+        if len(matches) > 1:
+            raise TypedCityError(f'Ambiguous attribute {name}')
+        return matches[0] if matches else self._add_attribute(object_type, name)
+
+    def _require_attribute(self, object_type: str, attribute_id: str) -> None:
+        """
+        Check that an object type has an attribute.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param attribute_id: string, ID of the attribute.
+        :return: None.
+        """
+        if attribute_id not in self.attribute_definitions(object_type):
+            raise TypedCityError(f'Attribute {attribute_id} not found', 404)
+
+    def add_project_attribute(self, name: str, value: Any = '', attribute_type: str = 'Text') -> str:
+        """
+        Add an attribute to the metadata of the city.
+
+        :param name: string, name of the attribute.
+        :param value: Any, value in base units.
+        :param attribute_type: string, one of the attribute types.
+        :return: str, ID of the attribute.
+        """
+        if attribute_type not in self.attribute_types:
+            raise TypedCityError('Invalid attribute type')
+        value = self._new_attribute_value(attribute_type, value)
+        attribute_id = self._add_attribute(PROJECT_TYPE, name)
+        self._set_new_attribute_type(attribute_id, attribute_type)
+        self.city.metadata[attribute_id] = value
+        return attribute_id
+
+    def set_project_attribute(self, attribute_id: str, value: Any) -> None:
+        """
+        Set the value of an attribute of the city.
+
+        :param attribute_id: string, ID of the attribute.
+        :param value: Any, value in base units.
+        :return: None.
+        """
+        self._require_attribute(PROJECT_TYPE, attribute_id)
+        self.city.metadata[attribute_id] = self._stored_value(self._attribute_type(attribute_id), value)
+
+    def get_project_attribute(self, attribute_id: str) -> Any:
+        """
+        Get the value of an attribute of the city.
+
+        :param attribute_id: string, ID of the attribute.
+        :return: Any, value in base units.
+        """
+        self._require_attribute(PROJECT_TYPE, attribute_id)
+        return self.city.metadata[attribute_id]
+
+    def remove_project_attribute(self, attribute_id: str) -> None:
+        """
+        Delete an attribute of the city and its value.
+
+        :param attribute_id: string, ID of the attribute.
+        :return: None.
+        """
+        self._require_attribute(PROJECT_TYPE, attribute_id)
+        del self.attribute_definitions(PROJECT_TYPE)[attribute_id]
+        del self.city.metadata[attribute_id]
+        self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].pop(attribute_id, None)
+        self.attribute_order(PROJECT_TYPE).remove(attribute_id)
+
+    def rename_attribute(self, object_type: str, attribute_id: str, new_name: str) -> None:
+        """
+        Rename an attribute. Its ID and values do not change.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param attribute_id: string, ID of the attribute.
+        :param new_name: string, new name.
+        :return: None.
+        """
+        self._require_attribute(object_type, attribute_id)
+        self.attribute_definitions(object_type)[attribute_id] = self._check_attribute_name(new_name)
+
+    def add_type_attribute(self, object_type: str, name: str, value: Any = '', attribute_type: str = 'Text') -> str:
+        """
+        Add an attribute to every object of a type.
+
+        :param object_type: string, enabled CityObject type.
+        :param name: string, name of the attribute.
+        :param value: Any, value given to the existing objects, in base units.
+        :param attribute_type: string, one of the attribute types.
+        :return: str, ID of the attribute.
+        """
+        if object_type not in self.object_types():
+            raise TypedCityError('Invalid object type')
+        if attribute_type not in self.attribute_types:
+            raise TypedCityError('Invalid attribute type')
+        value = self._new_attribute_value(attribute_type, value)
+        attribute_id = self._add_attribute(object_type, name)
+        self._set_new_attribute_type(attribute_id, attribute_type)
+        for obj in self.objects(object_type):
+            obj.set_attribute(attribute_id, value)
+        return attribute_id
+
+    def remove_type_attribute(self, object_type: str, attribute_id: str) -> None:
+        """
+        Delete an attribute of an object type and its values.
+
+        :param object_type: string, enabled CityObject type.
+        :param attribute_id: string, ID of the attribute.
+        :return: None.
+        """
+        if object_type not in self.object_types():
+            raise TypedCityError('Invalid object type')
+        self._require_attribute(object_type, attribute_id)
+        schema = self.attribute_definitions(object_type)
+        del schema[attribute_id]
+        self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].pop(attribute_id, None)
+        self.attribute_order(object_type).remove(attribute_id)
+        for obj in self.objects(object_type):
+            obj.attributes.pop(attribute_id, None)
+
+    # ---- objects ----
+
+    def add_cityobject(
+        self, cityobject: CityObject, attributes: dict[str, Any] | None = None, instance_attributes: list | None = None,
+    ) -> CityObject:
+        """
+        Add an object with its attributes. Type attributes without a value are empty.
+        Attributes that the object already holds by name are declared.
+
+        :param cityobject: CityObject, new object of an enabled type.
+        :param attributes: dict[str, Any] | None, values in base units by attribute ID.
+        :param instance_attributes: list | None, attributes with an `id`, a `name`, a `value` and a `type`.
+        :return: CityObject, added object.
+        """
+        self._assign_attributes(cityobject, attributes, instance_attributes)
+        self.city.cityobjects.add_cityobject(cityobject)
+        return cityobject
+
+    def _assign_attributes(
+        self, cityobject: CityObject, attributes: dict[str, Any] | None, instance_attributes: list | None,
+    ) -> None:
+        """
+        Validate and store the attributes of an object that is not in the city yet.
+
+        :param cityobject: CityObject, new object of an enabled type.
+        :param attributes: dict[str, Any] | None, values in base units by attribute ID.
+        :param instance_attributes: list | None, attributes with an `id`, a `name`, a `value` and a `type`.
+        :return: None.
+        """
+        if cityobject.type not in self.object_types():
+            raise TypedCityError('Unsupported object type')
+        instances = self._validate_instance_attributes(instance_attributes if instance_attributes is not None else [])
+        for key, value in (attributes or {}).items():
+            self._require_attribute(cityobject.type, key)
+            cityobject.set_attribute(key, self._stored_value(self._attribute_type(key), value))
+        self._declare_object_attributes(cityobject)
+        for key in self.attribute_definitions(cityobject.type):
+            if key not in cityobject.attributes:
+                cityobject.set_attribute(key, '')
+        self._assign_instance_attributes(cityobject, instances)
+
+    def remove_cityobject(self, uuid: str) -> None:
+        """
+        Remove an object and the types of its instance attributes. Its parents and children are not changed.
+
+        :param uuid: string, GUID of the object.
+        :return: None.
+        """
+        self._forget_instance_types(self.get(uuid))
+        self.city.cityobjects.remove_cityobject(uuid)
+
+    def add_instance_attribute(self, uuid: str, name: str, value: Any = '', attribute_type: str = 'Text') -> str:
+        """
+        Add an attribute to one object.
+
+        :param uuid: string, GUID of the object.
+        :param name: string, name of the attribute.
+        :param value: Any, value in base units.
+        :param attribute_type: string, one of the attribute types.
+        :return: str, ID of the attribute.
+        """
+        cityobject = self.get(uuid)
+        attribute_id = self.generate_attribute_ids(1)[0]
+        attributes = [
+            {'id': key, 'name': label, 'value': cityobject.attributes.get(key, '')}
+            for key, label in self.instance_definitions(cityobject).items()
+        ]
+        new_attribute = {'id': attribute_id, 'name': name, 'value': value, 'type': attribute_type}
+        self.set_instance_attributes(uuid, [*attributes, new_attribute])
+        return attribute_id
+
+    def get(self, uuid: str, type: str | None = None) -> CityObject:
+        """
+        Get an object by GUID.
+
+        :param uuid: string, GUID of the object.
+        :param type: str | None, CityObject type that the object must have.
+        :return: CityObject, object found.
+        """
+        cityobject = self.city.cityobjects.get_by_uuid(uuid)
+        if cityobject is None or (type is not None and cityobject.type != type):
+            raise TypedCityError(f'Object {uuid} not found', 404)
+        return cityobject
+
+    def objects(self, object_type: str) -> list[CityObject]:
+        """
+        List the objects of a type.
+
+        :param object_type: string, CityObject type.
+        :return: list[CityObject], objects of this type.
+        """
+        return [obj for obj in self.city.cityobjects if obj.type == object_type]
+
+    # ---- values and instance attributes ----
+
+    @staticmethod
+    def _check_attribute_name(name: Any) -> str:
+        """
+        Check an attribute name and remove the spaces around it.
+
+        :param name: Any, name to check.
+        :return: str, name to store.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise TypedCityError('Attribute name must be a non-empty string')
+        name = name.strip()
+        return name
+
+    @staticmethod
+    def instance_definitions(cityobject: CityObject) -> dict[str, str]:
+        """
+        Get the attributes that only one object has.
+
+        :param cityobject: CityObject, object to read.
+        :return: dict[str, str], attribute names by attribute ID.
+        """
+        definitions = cityobject.attributes.get(INSTANCE_ATTRIBUTES_KEY, {})
+        if not isinstance(definitions, dict):
+            raise TypedCityError('Invalid instance attribute schema')
+        return definitions
+
+    def _forget_instance_types(self, cityobject: CityObject) -> None:
+        """
+        Remove type metadata belonging to a deleted object.
+
+        :param cityobject: object being removed.
+        :return: None.
+        """
+        for attribute_id in self.instance_definitions(cityobject):
+            self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].pop(attribute_id, None)
+
+    def _validate_instance_attributes(self, attributes: list, cityobject: CityObject | None = None) -> list[dict]:
+        """
+        Check the instance attributes given to an object.
+
+        :param attributes: list, attributes with an `id`, a `name`, a `value` and a `type`.
+        :param cityobject: CityObject | None, object that receives them, or None for a new object.
+        :return: list[dict], attributes with the value to store.
+        """
+        if not isinstance(attributes, list):
+            raise TypedCityError('Invalid instance attributes')
+        existing = self.instance_definitions(cityobject) if cityobject is not None else {}
+        used = set(self.city.metadata)
+        for kind in self.attribute_metadata_keys:
+            used.update(self.attribute_definitions(kind))
+        for obj in self.city.cityobjects:
+            used.update(obj.attributes)
+            used.update(self.instance_definitions(obj))
+        used.add(INSTANCE_ATTRIBUTES_KEY)
+        result = []
+        seen: set[str] = set()
+        for attribute in attributes:
+            if not isinstance(attribute, dict):
+                raise TypedCityError('Invalid instance attribute')
+            attribute_id = attribute.get('id')
+            if not isinstance(attribute_id, str) or not attribute_id or attribute_id in seen:
+                raise TypedCityError('Invalid or duplicate instance attribute ID')
+            if attribute_id in used and attribute_id not in existing:
+                raise TypedCityError(f'Attribute ID {attribute_id} is already in use')
+            name = self._check_attribute_name(attribute.get('name'))
+            if attribute_id in existing and name == existing[attribute_id].strip():
+                name = existing[attribute_id]
+            if 'value' not in attribute:
+                raise TypedCityError('Instance attribute value is missing')
+            kind = attribute.get('type', self._attribute_type(attribute_id))
+            if not isinstance(kind, str) or kind not in self.attribute_types:
+                raise TypedCityError('Invalid attribute type')
+            if attribute_id in existing and kind != self._attribute_type(attribute_id):
+                raise TypedCityError('Attribute type cannot be changed')
+            value = self._stored_value(kind, attribute['value'])
+            seen.add(attribute_id)
+            result.append({'id': attribute_id, 'name': name, 'value': value, 'type': kind})
+        return result
+
+    def _assign_instance_attributes(self, cityobject: CityObject, attributes: list[dict]) -> None:
+        """
+        Replace the instance attributes of an object.
+
+        :param cityobject: CityObject, object to change.
+        :param attributes: list[dict], validated attributes.
+        :return: None.
+        """
+        removed = set(self.instance_definitions(cityobject)) - {item['id'] for item in attributes}
+        for attribute_id in removed:
+            cityobject.attributes.pop(attribute_id, None)
+            self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].pop(attribute_id, None)
+        if attributes:
+            cityobject.attributes[INSTANCE_ATTRIBUTES_KEY] = {item['id']: item['name'] for item in attributes}
+            for item in attributes:
+                self._set_new_attribute_type(item['id'], item['type'])
+                cityobject.set_attribute(item['id'], item['value'])
+        else:
+            cityobject.attributes.pop(INSTANCE_ATTRIBUTES_KEY, None)
+
+    def set_instance_attributes(self, uuid: str, attributes: list) -> CityObject:
+        """
+        Replace the instance attributes of an object. Those left out are deleted.
+
+        :param uuid: string, GUID of the object.
+        :param attributes: list, attributes with an `id`, a `name`, a `value` and a `type`.
+        :return: CityObject, changed object.
+        """
+        cityobject = self.get(uuid)
+        if cityobject.type not in self.object_types():
+            raise TypedCityError('Unsupported object type')
+        instances = self._validate_instance_attributes(attributes, cityobject)
+        self._assign_instance_attributes(cityobject, instances)
+        return cityobject
+
+    def set_attribute(self, uuid: str, attribute_id: str, value: Any) -> CityObject:
+        """
+        Set the value of a type or instance attribute of an object.
+
+        :param uuid: string, GUID of the object.
+        :param attribute_id: string, ID of the attribute.
+        :param value: Any, value in base units.
+        :return: CityObject, changed object.
+        """
+        cityobject = self.get(uuid)
+        if attribute_id not in self.instance_definitions(cityobject):
+            self._require_attribute(cityobject.type, attribute_id)
+        cityobject.set_attribute(attribute_id, self._stored_value(self._attribute_type(attribute_id), value))
+        return cityobject
+
+    def remove_attribute(self, uuid: str, attribute_id: str) -> CityObject:
+        """
+        Delete the value of a type attribute from one object.
+
+        :param uuid: string, GUID of the object.
+        :param attribute_id: string, ID of the attribute.
+        :return: CityObject, changed object.
+        """
+        cityobject = self.get(uuid)
+        self._require_attribute(cityobject.type, attribute_id)
+        if attribute_id == self.name_attribute(cityobject.type):
+            raise TypedCityError('The name attribute cannot be removed')
+        if attribute_id not in cityobject.attributes:
+            raise TypedCityError(f'Attribute {attribute_id} not found', 404)
+        del cityobject.attributes[attribute_id]
+        return cityobject
+
+    # ---- serialization ----
+
+    def to_cityjson(self) -> dict[str, Any]:
+        """
+        Serialize the city with its typed attributes.
+
+        :return: dict, CityJSON document.
+        """
+        return CitySerializer(self.city).serialize()
+
+    @classmethod
+    def from_cityjson(cls, data: dict[str, Any]) -> 'TypedCity':
+        """
+        Open a typed or regular CityJSON document.
+
+        :param data: dict, CityJSON document.
+        :return: TypedCity, typed city.
+        """
+        if not isinstance(data, dict) or data.get('type') != 'CityJSON':
+            raise TypedCityError('Not a CityJSON document')
+        try:
+            city = CityParser(data).parse()
+        except Exception as error:
+            raise TypedCityError(f'Invalid CityJSON: {error}') from error
+        return cls(city)
+
+    def to_untyped(self) -> City:
+        """
+        Convert to a regular city, whose attributes are named `name (ID)` and hold values with their unit.
+        See `create_untyped_cityjson` for what is left out. The typed city is not modified.
+
+        :return: City, separate regular city.
+        """
+        return CityParser(create_untyped_cityjson(self.city)).parse()
