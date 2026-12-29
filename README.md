@@ -22,6 +22,12 @@ matrix = cj.TransformationMatrix().translate((0, 0, 12))
 cityobject.transform(matrix)
 ```
 
+Setting an attribute, literally or with the content of a file (path or URL) :  
+```py
+cityobject.set_attribute('photo', 'images/tree.jpg')                     # 'images/tree.jpg'
+cityobject.set_attribute('photo', 'images/tree.jpg', load_content=True)  # {'name': 'tree.jpg', 'data': 'data:image/jpeg;base64,...'}
+```
+
 Saving the modified CityJSON file :  
 ```py
 cjio.write_as_cityjson(city, 'railway_modified.city.json', pretty=False, purge_vertices=True)

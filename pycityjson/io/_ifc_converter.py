@@ -1,7 +1,7 @@
 from functools import reduce
 from operator import getitem
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ifccityjson.cityjson2ifc import Cityjson2ifc
 from ifccityjson.cityjson2ifc.geometry import GeometryIO
@@ -9,6 +9,26 @@ from ifccityjson.cityjson2ifc.geometry import GeometryIO
 if TYPE_CHECKING:
     import ifcopenshell
     from cjio.models import Geometry
+
+
+_IFC_LABEL_LENGTH = 255
+
+
+def _flatten_attributes(attributes: dict[str, Any], prefix: str = '') -> dict[str, Any]:
+    """
+    Flatten nested attributes: an IFC property cannot contain a dictionary.
+
+    :param attributes: dict[str, Any], CityJSON attributes.
+    :param prefix: string, prefix of the keys.
+    :return: dict[str, Any], values by dotted key, such as `photo.name`.
+    """
+    flat: dict[str, Any] = {}
+    for key, value in attributes.items():
+        if isinstance(value, dict):
+            flat.update(_flatten_attributes(value, f'{prefix}{key}.'))
+        else:
+            flat[f'{prefix}{key}'] = value
+    return flat
 
 
 class _ScaledGeometryIO(GeometryIO):
@@ -71,6 +91,19 @@ class _CityConverter(Cityjson2ifc):
         super().create_IFC_classes()
         if not self.IFC_model.by_type('IfcMapConversion'):
             self._place_products()
+
+    def create_property_set(self, CJ_attributes: dict[str, Any], IFC_entity: 'ifcopenshell.entity_instance') -> None:
+        """
+        Create the property set of the attributes, with IfcText for strings too long for an IfcLabel.
+
+        :param CJ_attributes: dict[str, Any], CityJSON attributes.
+        :param IFC_entity: ifcopenshell.entity_instance, product receiving the properties.
+        """
+        attributes = _flatten_attributes(CJ_attributes)
+        for key, value in attributes.items():
+            if isinstance(value, str) and len(value) > _IFC_LABEL_LENGTH:
+                attributes[key] = self.IFC_model.create_entity('IfcText', value)
+        super().create_property_set(attributes, IFC_entity)
 
     def _set_missing_lods(self) -> None:
         """
