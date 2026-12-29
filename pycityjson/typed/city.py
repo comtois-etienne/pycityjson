@@ -7,10 +7,20 @@ from typing import Any
 
 from pycityjson.guid import guid
 from pycityjson.io import CityParser, CitySerializer
-from pycityjson.model import City, CityObject
+from pycityjson.model import City, CityGeometry, CityObject
 from pycityjson.model.semantic import CITY_OBJECT_TYPES
+from pycityjson.model.vertices import Vertex
 
+from .dimensions import _to_unit, _unit_factor, _unit_setting
 from .error import TypedCityError
+from .geometry import (
+    VertexMode,
+    _ensure_origin,
+    _place_geometry,
+    _read_vertices,
+    _refine_scale,
+    _write_vertices,
+)
 from .keys import (
     ATTRIBUTE_TYPES_METADATA_KEY,
     GUID_ATTRIBUTE_ID,
@@ -20,6 +30,7 @@ from .keys import (
     UNIT_SETTINGS_METADATA_KEY,
     attributes_metadata_key,
 )
+from .retyped import restore_types
 from .units import (
     ATTRIBUTE_TYPES,
     LEGACY_ATTRIBUTE_TYPES,
@@ -46,13 +57,16 @@ class TypedCity:
     """
     A city whose attributes are declared with a name, a type and a unit.
     The declarations are stored in the metadata of the city, so it can be saved like any other city.
-    Opening a regular city declares its object attributes as Text attributes.
+    Every object has a geometry at LoD `origin`: its anchor point, created at the corner of its bounding cube.
+    Opening a regular city restores the attributes written by `to_untyped`, and declares the others as Text attributes.
     """
 
     # Attribute types that can be declared. A subclass can add its own.
     attribute_types: tuple[str, ...] = ATTRIBUTE_TYPES
     # Object types enabled when the metadata does not list them.
     undeclared_object_types: tuple[str, ...] = ()
+    # Attribute IDs that are not GUIDs, accepted when a regular city is converted.
+    known_attribute_ids: tuple[str, ...] = ()
 
     def __init__(self, city: City | None = None):
         """
@@ -63,9 +77,13 @@ class TypedCity:
         self.city: City = city if city is not None else self._new_city()
         if not self.city.metadata:
             self.city.metadata = {}
+        if not is_typed(self.city):
+            self._restore_types()
         self._initialize_object_types()
         self._migrated_guid_orders: set[str] = self._initialize_attributes()
         self._initialize_unit_metadata()
+        for cityobject in self.city.cityobjects:
+            _ensure_origin(cityobject)
 
     # ---- loading ----
 
@@ -79,6 +97,17 @@ class TypedCity:
         city = City()
         city.metadata = {OBJECT_TYPES_METADATA_KEY: []}
         return city
+
+    def _restore_types(self) -> None:
+        """
+        Convert a regular city written by `to_untyped`. Any other city is left as is.
+
+        :return: None.
+        """
+        try:
+            restore_types(self.city, self.known_attribute_ids)
+        except TypedCityError:
+            return
 
     def _initialize_object_types(self) -> None:
         """
@@ -684,7 +713,7 @@ class TypedCity:
     ) -> CityObject:
         """
         Add an object with its attributes. Type attributes without a value are empty.
-        Attributes that the object already holds by name are declared.
+        Attributes that the object already holds by name are declared. An object without anchor point gets one.
 
         :param cityobject: CityObject, new object of an enabled type.
         :param attributes: dict[str, Any] | None, values in base units by attribute ID.
@@ -702,6 +731,7 @@ class TypedCity:
             if key not in cityobject.attributes:
                 cityobject.set_attribute(key, '')
         self._assign_instance_attributes(cityobject, instances)
+        _ensure_origin(cityobject)
         self.city.cityobjects.add_cityobject(cityobject)
         return cityobject
 
@@ -905,6 +935,195 @@ class TypedCity:
         del cityobject.attributes[attribute_id]
         return cityobject
 
+    # ---- dimensions in the unit of the project ----
+
+    def _unit_settings(self) -> dict[str, Any]:
+        """
+        Get the unit settings of the city.
+
+        :return: dict[str, Any], settings by attribute type.
+        """
+        return self.city.metadata[UNIT_SETTINGS_METADATA_KEY]
+
+    def unit(self, kind: str) -> str:
+        """
+        Get the unit of the project for an attribute type.
+
+        :param kind: string, attribute type.
+        :return: str, unit such as `mm`, or an empty string for a type without units.
+        """
+        if kind not in self.attribute_types:
+            raise TypedCityError('Invalid attribute type')
+        return _unit_setting(kind, self._unit_settings())['unit']
+
+    def get_dimension(self, uuid: str | None, attribute_id: str) -> Any:
+        """
+        Get the value of an attribute in the unit of the project.
+
+        :param uuid: str | None, GUID of the object, or None for a project attribute.
+        :param attribute_id: string, ID of the attribute.
+        :return: Any, value in the unit of the project. Values without a unit are returned as stored.
+        """
+        if uuid is None:
+            value = self.get_project_attribute(attribute_id)
+        else:
+            cityobject = self.get(uuid)
+            if attribute_id not in self.instance_definitions(cityobject):
+                self._require_attribute(cityobject.type, attribute_id)
+            value = cityobject.attributes.get(attribute_id, '')
+        kind = self._attribute_type(attribute_id)
+        if value in ('', None) or _unit_factor(kind, self._unit_settings()) == 1:
+            return value
+        return _to_unit(float(value), kind, self._unit_settings())
+
+    def set_dimension(self, uuid: str | None, attribute_id: str, value: Any) -> None:
+        """
+        Set the value of an attribute in the unit of the project. It is stored in base units.
+
+        :param uuid: str | None, GUID of the object, or None for a project attribute.
+        :param attribute_id: string, ID of the attribute.
+        :param value: Any, value in the unit of the project.
+        :return: None.
+        """
+        kind = self._attribute_type(attribute_id)
+        factor = _unit_factor(kind, self._unit_settings())
+        if factor != 1 and value != '':
+            self._validate_typed_value(kind, value)
+            value = float(value) * factor
+        if uuid is None:
+            self.set_project_attribute(attribute_id, value)
+        else:
+            self.set_attribute(uuid, attribute_id, value)
+
+    # ---- anchor point and vertices, in the Length unit of the project ----
+
+    def _to_meters(self, vertices: list[Vertex]) -> list[Vertex]:
+        """
+        Convert coordinates to meters.
+
+        :param vertices: list[Vertex], coordinates in the Length unit of the project.
+        :return: list[Vertex], coordinates in meters.
+        """
+        if not all(len(vertex) == 3 for vertex in vertices):
+            raise TypedCityError('A vertex requires three coordinates')
+        for value in (value for vertex in vertices for value in vertex):
+            self._validate_typed_value('Length', value)
+            if not isinstance(value, (int, float)):
+                raise TypedCityError('Coordinates require numbers')
+        factor = _unit_factor('Length', self._unit_settings())
+        return [[float(self._stored_value('Length', value * factor)) for value in vertex] for vertex in vertices]
+
+    def _from_meters(self, vertices: list[Vertex]) -> list[Vertex]:
+        """
+        Convert coordinates to the Length unit of the project.
+
+        :param vertices: list[Vertex], coordinates in meters.
+        :return: list[Vertex], coordinates in the unit of the project.
+        """
+        return [[_to_unit(value, 'Length', self._unit_settings()) for value in vertex] for vertex in vertices]
+
+    def get_origin(self, uuid: str) -> Vertex:
+        """
+        Get the anchor point of an object.
+
+        :param uuid: string, GUID of the object.
+        :return: Vertex, absolute coordinates in the Length unit of the project.
+        """
+        return self._from_meters([_ensure_origin(self.get(uuid))])[0]
+
+    def set_origin(self, uuid: str, vertex: Vertex, move_geometries: bool = True) -> None:
+        """
+        Move the anchor point of an object.
+
+        :param uuid: string, GUID of the object.
+        :param vertex: Vertex, absolute coordinates in the Length unit of the project.
+        :param move_geometries: bool, move the geometries with the anchor point, or leave them in place.
+        :return: None.
+        """
+        cityobject = self.get(uuid)
+        (vertex,) = self._to_meters([vertex])
+        _ensure_origin(cityobject)
+        cityobject.set_origin(vertex, move_geometries)
+        _refine_scale(self.city, cityobject.get_vertices(flatten=True) + [vertex])
+
+    def add_geometry(self, uuid: str, geometry: CityGeometry, mode: VertexMode = 'relative') -> None:
+        """
+        Add a copy of a geometry to an object.
+
+        :param uuid: string, GUID of the object.
+        :param geometry: CityGeometry, geometry in the Length unit of the project.
+        :param mode: VertexMode, `relative` to the anchor point of the object, or `absolute`.
+        :return: None.
+        """
+        cityobject = self.get(uuid)
+        placed = _place_geometry(cityobject, geometry, _unit_factor('Length', self._unit_settings()), mode)
+        _refine_scale(self.city, placed.get_vertices(flatten=True))
+        cityobject.add_geometry(placed)
+        cityobject.set_geographical_extent()
+
+    def get_vertices(self, uuid: str, lod: str | None = None, mode: VertexMode = 'relative') -> list[Vertex]:
+        """
+        Get the distinct vertices of an object, without its anchor point.
+
+        :param uuid: string, GUID of the object.
+        :param lod: str | None, level of detail to read, or None for all the geometries.
+        :param mode: VertexMode, `relative` to the anchor point of the object, or `absolute`.
+        :return: list[Vertex], coordinates in the Length unit of the project.
+        """
+        return self._from_meters(_read_vertices(self.get(uuid), lod, mode))
+
+    def set_vertices(
+        self, uuid: str, vertices: list[Vertex], lod: str | None = None, mode: VertexMode = 'relative',
+    ) -> None:
+        """
+        Replace the distinct vertices of an object. The faces that share a vertex stay connected.
+
+        :param uuid: string, GUID of the object.
+        :param vertices: list[Vertex], coordinates in the Length unit of the project, in the order of `get_vertices`.
+        :param lod: str | None, level of detail to change, or None for all the geometries.
+        :param mode: VertexMode, `relative` to the anchor point of the object, or `absolute`.
+        :return: None.
+        """
+        self._change_vertices(uuid, dict(enumerate(vertices)), lod, mode, len(vertices))
+
+    def set_vertex(
+        self, uuid: str, index: int, vertex: Vertex, lod: str | None = None, mode: VertexMode = 'relative',
+    ) -> None:
+        """
+        Move one vertex of an object. The faces that share it stay connected.
+
+        :param uuid: string, GUID of the object.
+        :param index: integer, position of the vertex in `get_vertices`.
+        :param vertex: Vertex, coordinates in the Length unit of the project.
+        :param lod: str | None, level of detail to change, or None for all the geometries.
+        :param mode: VertexMode, `relative` to the anchor point of the object, or `absolute`.
+        :return: None.
+        """
+        self._change_vertices(uuid, {index: vertex}, lod, mode)
+
+    def _change_vertices(
+        self, uuid: str, changes: dict[int, Vertex], lod: str | None, mode: VertexMode, count: int | None = None,
+    ) -> None:
+        """
+        Move vertices of an object, and leave the others as stored.
+
+        :param uuid: string, GUID of the object.
+        :param changes: dict[int, Vertex], coordinates in the unit of the project by position in `get_vertices`.
+        :param lod: str | None, level of detail to change, or None for all the geometries.
+        :param mode: VertexMode, `relative` to the anchor point of the object, or `absolute`.
+        :param count: int | None, number of vertices that the object must have, or None to accept any.
+        :return: None.
+        """
+        cityobject = self.get(uuid)
+        total = len(_read_vertices(cityobject, lod, mode))
+        if count is not None and count != total:
+            raise TypedCityError(f'Expected {total} vertices, got {count}')
+        if not all(0 <= index < total for index in changes):
+            raise TypedCityError('Vertex not found', 404)
+        meters = dict(zip(changes, self._to_meters(list(changes.values()))))
+        _write_vertices(cityobject, meters, lod, mode)
+        _refine_scale(self.city, cityobject.get_vertices(flatten=True))
+
     # ---- serialization ----
 
     def to_cityjson(self) -> dict[str, Any]:
@@ -934,8 +1153,39 @@ class TypedCity:
     def to_untyped(self) -> City:
         """
         Convert to a regular city, whose attributes are named `name (ID)` and hold values with their unit.
-        See `create_untyped_cityjson` for what is left out. The typed city is not modified.
+        See `create_untyped_cityjson` for what is left out, such as the anchor points. The typed city is not modified.
 
         :return: City, separate regular city.
         """
         return CityParser(create_untyped_cityjson(self.city)).parse()
+
+    @classmethod
+    def from_untyped(cls, city: City, attribute_types: dict[str, str] | None = None) -> 'TypedCity':
+        """
+        Convert a regular city written by `to_untyped`, or raise an error when it does not have this format.
+        Types are read from the values. The city is modified in place.
+
+        :param city: City, regular city whose attributes are named `name (ID)`.
+        :param attribute_types: dict[str, str] | None, types by attribute ID, instead of those read from the values.
+        :return: TypedCity, typed city.
+        """
+        if is_typed(city):
+            raise TypedCityError('The city is already typed')
+        if not city.metadata:
+            city.metadata = {}
+        restore_types(city, cls.known_attribute_ids, attribute_types)
+        typed = cls(city)
+        typed._validate_values()
+        return typed
+
+    def _validate_values(self) -> None:
+        """
+        Check that every value matches the type of its attribute.
+
+        :return: None.
+        """
+        sources = [self.city.metadata, *(obj.attributes for obj in self.city.cityobjects)]
+        for attribute_id, kind in self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].items():
+            for source in sources:
+                if source.get(attribute_id) is not None:
+                    self._validate_typed_value(kind, source[attribute_id])

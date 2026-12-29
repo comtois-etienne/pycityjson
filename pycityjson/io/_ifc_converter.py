@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any
 from ifccityjson.cityjson2ifc import Cityjson2ifc
 from ifccityjson.cityjson2ifc.geometry import GeometryIO
 
+from pycityjson.model import ORIGIN_LOD
+
 if TYPE_CHECKING:
     import ifcopenshell
     from cjio.models import Geometry
@@ -86,6 +88,7 @@ class _CityConverter(Cityjson2ifc):
         """
         Create the IFC products and place them when no IfcMapConversion holds the translation.
         """
+        self._remove_origins()
         self._set_missing_lods()
         self._rename_generic_objects()
         super().create_IFC_classes()
@@ -104,6 +107,13 @@ class _CityConverter(Cityjson2ifc):
             if isinstance(value, str) and len(value) > _IFC_LABEL_LENGTH:
                 attributes[key] = self.IFC_model.create_entity('IfcText', value)
         super().create_property_set(attributes, IFC_entity)
+
+    def _remove_origins(self) -> None:
+        """
+        Remove the anchor points of the objects, which are not shapes.
+        """
+        for cityobject in self.city_model.get_cityobjects().values():
+            cityobject.geometry = [geometry for geometry in cityobject.geometry if geometry.lod != ORIGIN_LOD]
 
     def _set_missing_lods(self) -> None:
         """

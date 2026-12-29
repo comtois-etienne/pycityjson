@@ -4,6 +4,7 @@ from enum import Enum
 
 from pycityjson.guid import guid
 from pycityjson.model import (
+    ORIGIN_LOD,
     City,
     CityObject,
     GeometryInstance,
@@ -35,7 +36,7 @@ class ModelingObject(CityObject):
 
     def _add_anchor_geometry(self) -> None:
         """Add the anchor point as a named ``origin`` geometry."""
-        super().add_geometry(GeometryPrimitive(Point(*self.anchor), lod='origin'))
+        super().add_geometry(GeometryPrimitive(Point(*self.anchor), lod=ORIGIN_LOD))
 
     def add_geometry(
         self,

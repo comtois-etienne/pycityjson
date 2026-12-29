@@ -466,7 +466,7 @@ class VerticesParser:
             return Vertices(precision=self.__precision)
         else:
             vertices = (np.array(data) * np.array(self.__scale)) + np.array(self.__translate)
-            return Vertices(vertices.tolist(), precision=None)
+            return Vertices(vertices.tolist(), precision=None, keep_duplicates=True)
 
 
 class MaterialsParser:

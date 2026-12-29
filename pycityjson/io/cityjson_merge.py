@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from pycityjson.model import (
+    ORIGIN_LOD,
     City,
     CityGeometry,
     CityObject,
@@ -15,6 +16,7 @@ from pycityjson.model import (
     Primitive,
     Solid,
 )
+from pycityjson.model.primitive import _points_in_primitive
 
 from .cityjson_input import CityParser
 
@@ -142,6 +144,7 @@ def _add_merged_objects(cities: list[City], merged: City) -> None:
             geometry
             for city_object in objects
             for geometry in city_object.geometries
+            if geometry.get_lod() != ORIGIN_LOD
         ]
         city_object = CityObject(
             merged.cityobjects,
@@ -164,16 +167,6 @@ def _average_xy_vertices(city: City) -> None:
         heights.setdefault((point.x, point.y), []).append(point.z)
     for point in points:
         point.z = sum(heights[(point.x, point.y)]) / len(heights[(point.x, point.y)])
-
-
-def _points_in_primitive(primitive: Primitive) -> list[Point]:
-    """Return all Point instances contained by a primitive."""
-    if isinstance(primitive, Point):
-        return [primitive]
-    points: list[Point] = []
-    for child in primitive.children:
-        points.extend(_points_in_primitive(child))
-    return points
 
 
 def merge_cityjson_directory(
