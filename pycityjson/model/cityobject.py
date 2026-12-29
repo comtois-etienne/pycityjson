@@ -1,9 +1,11 @@
+import os
 from copy import deepcopy
 
 import numpy as np
 
 from pycityjson.guid import guid, is_guid
 
+from ._image import _image_to_attribute
 from .geometry import CityGeometry
 from .matrix import TransformationMatrix
 from .primitive import _bounding_box_from_vertices, _coordinate_in_bounding_box
@@ -83,6 +85,15 @@ class CityObject:
         if key == 'uuid':
             self.__uuid = value
             self.attributes['uuid'] = value
+
+    def set_image_attribute(self, key: str, image: str | os.PathLike[str]) -> None:
+        """
+        Store an image in an attribute. A URL is kept as is and is not downloaded. A file is stored as base64.
+
+        :param key: string, key of the attribute.
+        :param image: string or PathLike, URL or path of the image.
+        """
+        self.set_attribute(key, _image_to_attribute(image))
 
     def set_uuid(self, uuid: str | None = None) -> None:
         """
