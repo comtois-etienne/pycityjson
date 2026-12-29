@@ -1,11 +1,12 @@
 from copy import deepcopy
-from typing import Any
+from typing import Any, get_args
 
 import numpy as np
 
 from pycityjson.guid import guid, is_guid
 
 from ._attribute import _to_attribute_value
+from ._distance import DistanceMode, _distance_to_edges, _get_edges
 from .geometry import CityGeometry
 from .matrix import TransformationMatrix
 from .primitive import _bounding_box_from_vertices, _coordinate_in_bounding_box
@@ -247,6 +248,54 @@ class CityObject:
             for geometry in self.geometries
         )
 
+    def _get_measured_geometries(self) -> list[CityGeometry]:
+        """
+        Get the geometries used to measure distances: those of the children when the object has none.
+
+        :return: list[CityGeometry], geometries of the object or of its descendants.
+        """
+        if self.geometries:
+            return self.geometries
+        children = [child for child in self.children if isinstance(child, CityObject)]
+        return [geometry for child in children for geometry in child._get_measured_geometries()]
+
+    def get_center(self) -> Vertex | None:
+        """
+        Get the center of the base of the object: middle of the bounding box in X and Y, minimum in Z.
+
+        :return: Vertex | None, center, or None without geometry.
+        """
+        vertices = [vertex for geometry in self._get_measured_geometries() for vertex in geometry.get_vertices(flatten=True)]
+        if not vertices:
+            return None
+        lower, upper = np.min(vertices, axis=0), np.max(vertices, axis=0)
+        return [*((lower + upper) / 2)[:2].tolist(), float(lower[2])]
+
+    def distance_to(self, other: 'CityObject', mode: DistanceMode = 'center_to_edge', use_z: bool = False) -> float | None:
+        """
+        Measure the smallest distance to another object.
+        An edge is a segment of a surface outline: a center inside a footprint still has a distance to its edges.
+
+        :param other: CityObject, object to measure to.
+        :param mode: string, `center_to_center`, `center_to_edge` (center of this object, closest edge of `other`) or `edge_to_center`.
+        :param use_z: bool, measure in 3D if True, horizontally otherwise.
+        :return: float | None, distance in the units of the city, or None when an object has no geometry.
+        """
+        if mode not in get_args(DistanceMode):
+            raise ValueError(f'Unknown distance mode: {mode}')
+        if mode == 'edge_to_center':
+            return other.distance_to(self, 'center_to_edge', use_z)
+        center = self.get_center()
+        if mode == 'center_to_center':
+            target = other.get_center()
+            edges = np.array([] if target is None else [[target, target]])
+        else:
+            edges = _get_edges(other._get_measured_geometries())
+        if center is None or len(edges) == 0:
+            return None
+        dimensions = 3 if use_z else 2
+        return _distance_to_edges(np.array(center[:dimensions]), edges[..., :dimensions])
+
     def set_geographical_extent(self, overwrite=True) -> Vertex | None:
         """
         Sets the minimum and maximum coordinates of the CityObject.
@@ -416,7 +465,7 @@ class CityObjects:
         """
         city_objects = []
         for cityobject in self.__cityobjects:
-            if cityobject['type'] == citytype:
+            if cityobject.type == citytype:
                 city_objects.append(cityobject)
         return city_objects
 
@@ -497,6 +546,27 @@ class CityObjects:
             if city_object.uuid() == uuid:
                 return city_object
         return None
+
+    def get_closest(
+        self,
+        cityobject: CityObject,
+        citytype: str,
+        mode: DistanceMode = 'center_to_edge',
+        use_z: bool = False,
+    ) -> CityObject | None:
+        """
+        Find the closest object of a type. The given object is never returned.
+
+        :param cityobject: CityObject, object to measure from.
+        :param citytype: string, type of the object to find.
+        :param mode: string, see `CityObject.distance_to`.
+        :param use_z: bool, measure in 3D if True, horizontally otherwise.
+        :return: CityObject | None, closest object, or None when no object of the type has a geometry.
+        """
+        candidates = [candidate for candidate in self.get_by_type(citytype) if candidate is not cityobject]
+        distances = [(cityobject.distance_to(candidate, mode, use_z), candidate) for candidate in candidates]
+        measured = [item for item in distances if item[0] is not None]
+        return min(measured, key=lambda item: item[0])[1] if measured else None
 
     def add_cityobject(self, cityobject: CityObject) -> None:
         """
