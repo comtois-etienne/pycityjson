@@ -20,6 +20,7 @@ from .keys import (
     UNIT_SETTINGS_METADATA_KEY,
     attributes_metadata_key,
 )
+from .retyped import restore_types
 from .units import (
     ATTRIBUTE_TYPES,
     LEGACY_ATTRIBUTE_TYPES,
@@ -46,13 +47,15 @@ class TypedCity:
     """
     A city whose attributes are declared with a name, a type and a unit.
     The declarations are stored in the metadata of the city, so it can be saved like any other city.
-    Opening a regular city declares its object attributes as Text attributes.
+    Opening a regular city restores the attributes written by `to_untyped`, and declares the others as Text attributes.
     """
 
     # Attribute types that can be declared. A subclass can add its own.
     attribute_types: tuple[str, ...] = ATTRIBUTE_TYPES
     # Object types enabled when the metadata does not list them.
     undeclared_object_types: tuple[str, ...] = ()
+    # Attribute IDs that are not GUIDs, accepted when a regular city is converted.
+    known_attribute_ids: tuple[str, ...] = ()
 
     def __init__(self, city: City | None = None):
         """
@@ -63,6 +66,8 @@ class TypedCity:
         self.city: City = city if city is not None else self._new_city()
         if not self.city.metadata:
             self.city.metadata = {}
+        if not is_typed(self.city):
+            self._restore_types()
         self._initialize_object_types()
         self._migrated_guid_orders: set[str] = self._initialize_attributes()
         self._initialize_unit_metadata()
@@ -79,6 +84,17 @@ class TypedCity:
         city = City()
         city.metadata = {OBJECT_TYPES_METADATA_KEY: []}
         return city
+
+    def _restore_types(self) -> None:
+        """
+        Convert a regular city written by `to_untyped`. Any other city is left as is.
+
+        :return: None.
+        """
+        try:
+            restore_types(self.city, self.known_attribute_ids)
+        except TypedCityError:
+            return
 
     def _initialize_object_types(self) -> None:
         """
@@ -939,3 +955,34 @@ class TypedCity:
         :return: City, separate regular city.
         """
         return CityParser(create_untyped_cityjson(self.city)).parse()
+
+    @classmethod
+    def from_untyped(cls, city: City, attribute_types: dict[str, str] | None = None) -> 'TypedCity':
+        """
+        Convert a regular city written by `to_untyped`, or raise an error when it does not have this format.
+        Types are read from the values. The city is modified in place.
+
+        :param city: City, regular city whose attributes are named `name (ID)`.
+        :param attribute_types: dict[str, str] | None, types by attribute ID, instead of those read from the values.
+        :return: TypedCity, typed city.
+        """
+        if is_typed(city):
+            raise TypedCityError('The city is already typed')
+        if not city.metadata:
+            city.metadata = {}
+        restore_types(city, cls.known_attribute_ids, attribute_types)
+        typed = cls(city)
+        typed._validate_values()
+        return typed
+
+    def _validate_values(self) -> None:
+        """
+        Check that every value matches the type of its attribute.
+
+        :return: None.
+        """
+        sources = [self.city.metadata, *(obj.attributes for obj in self.city.cityobjects)]
+        for attribute_id, kind in self.city.metadata[ATTRIBUTE_TYPES_METADATA_KEY].items():
+            for source in sources:
+                if source.get(attribute_id) is not None:
+                    self._validate_typed_value(kind, source[attribute_id])

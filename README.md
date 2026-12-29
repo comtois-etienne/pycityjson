@@ -56,7 +56,7 @@ cjio.write_as_ifc(city, 'railway.ifc', name='identificatie', project_name='Railw
 
 # Typed CityJSON
 A CityJSON project is either regular or typed. In a typed project, attributes are declared with a name, a type and a unit.
-`TypedCity` opens any `City`; a regular one becomes typed, with its object attributes declared as `Text`.
+`TypedCity` opens any `City`. A regular one becomes typed: attributes written by `to_untyped` get their type back, and the others are declared as `Text`.
 ```py
 from pycityjson.typed import TypedCity, is_typed
 
@@ -76,6 +76,14 @@ Measurements are stored in metric base units (m, m², s, ...). Attribute types a
 ```py
 cjio.write_as_cityjson(typed.to_untyped(), 'regular.city.json')
 ```
+
+`from_untyped` converts such a file back, and raises an error if no attribute is named `name (ID)` :
+```py
+city = cjio.read_cityjson('regular.city.json')
+typed = TypedCity.from_untyped(city)                                             # types read from the values
+typed = TypedCity.from_untyped(city, {'<ID>': 'Distance'})                       # or given by attribute ID
+```
+A regular file does not name the types, so they are read from the values and their units: `"2400 mm"` is a `Length`, `"12 m²"` an `Area`, `"12"` an `Integer`. `Length` and `Distance` share their units: `m` is read as a `Distance` and the others as a `Length`. An attribute without values is `Text`. An attribute that only one of several objects of a type has is an instance attribute.
 
 The declarations are stored in the file with keys starting with `+` :
 
