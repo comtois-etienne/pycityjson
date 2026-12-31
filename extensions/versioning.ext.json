@@ -1,0 +1,128 @@
+{
+  "type": "CityJSONExtension",
+  "name": "Versioning",
+  "description": "Previous versions of the city, with their author",
+  "url": "https://raw.githubusercontent.com/comtois-etienne/pycityjson/main/extensions/versioning.ext.json",
+  "version": "1.0.0",
+  "versionCityJSON": "2.0",
+  "extraAttributes": {},
+  "extraCityObjects": {},
+  "extraRootProperties": {
+    "+versioning": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "description": "Branch of the model in CityObjects",
+          "type": "string"
+        },
+        "branches": {
+          "description": "ID of the latest version of each branch",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "description": "ID of each named version",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "versions": {
+          "description": "Versions by ID, each one after its parents",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "author": {
+                "type": "object",
+                "properties": {
+                  "contactName": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "emailAddress": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "contactName"
+                ],
+                "additionalProperties": false
+              },
+              "date": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "message": {
+                "type": "string"
+              },
+              "parents": {
+                "description": "IDs of the previous version, and of the merged version if any",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              },
+              "objects": {
+                "description": "Hash of each CityObject added or changed since the first parent, null when removed",
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "members": {
+                "description": "Changes of the other root members: hash of the member, null when removed, or hash of each of its changed entries",
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null",
+                    "object"
+                  ],
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "date"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "contents": {
+          "description": "CityObjects with their own vertices, values of the other members, and long texts, by hash. An object with only the member +content stands for the content that has this hash",
+          "type": "object"
+        }
+      },
+      "required": [
+        "current",
+        "branches",
+        "tags",
+        "versions",
+        "contents"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "extraSemanticSurfaces": {}
+}

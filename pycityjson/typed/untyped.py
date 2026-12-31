@@ -7,6 +7,7 @@ from typing import Any
 from pycityjson.io import CitySerializer
 from pycityjson.model import ORIGIN_LOD, City, CityGeometry, GeometryPrimitive
 from pycityjson.model._alias import OBJECT_TYPE_ALIAS_EXTENSION
+from pycityjson.model._versioning import VERSIONING_EXTENSION
 
 from .dimensions import _to_unit, _unit_setting
 from .error import TypedCityError
@@ -150,7 +151,7 @@ def create_untyped_cityjson(
     metadata = {**raw.metadata, **typing.get(PROJECT_VALUES_KEY, {})}
     definitions = typed_attributes(raw, PROJECT_TYPE)
     raw.metadata = _attributes(metadata, definitions, types, settings, computed_values.get(None, {}))
-    for extension in (TYPING_EXTENSION, OBJECT_TYPE_ALIAS_EXTENSION):
+    for extension in (TYPING_EXTENSION, OBJECT_TYPE_ALIAS_EXTENSION, VERSIONING_EXTENSION):
         raw.extensions.pop(extension, None)
     _remove_images(raw, skip_geometry)
     return _clean(CitySerializer(raw).serialize(purge_vertices=False))

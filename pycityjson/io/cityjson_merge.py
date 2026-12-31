@@ -16,6 +16,7 @@ from pycityjson.model import (
     Primitive,
     Solid,
 )
+from pycityjson.model._versioning import VERSIONING_EXTENSION, VERSIONING_KEY
 from pycityjson.model.primitive import _points_in_primitive
 
 from .cityjson_input import CityParser
@@ -27,12 +28,14 @@ def _cityjson_paths(directory: Path) -> list[Path]:
 
 
 def _copy_city_settings(source: City, target: City) -> None:
-    """Copy root-level settings from the first source city."""
+    """Copy root-level settings from the first source city, without its versions."""
     target.type = source.type
     target.version = source.version
     target.metadata = deepcopy(source.metadata)
     target.extensions = deepcopy(source.extensions)
     target.extra_root_properties = deepcopy(source.extra_root_properties)
+    target.extra_root_properties.pop(VERSIONING_KEY, None)
+    target.extensions.pop(VERSIONING_EXTENSION, None)
     target.scale = source.scale.copy()
     target.origin = source.origin.copy()
     target.default_theme_texture = source.default_theme_texture
