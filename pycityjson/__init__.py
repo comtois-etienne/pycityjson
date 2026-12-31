@@ -9,6 +9,7 @@ from .io import (
     write_as_cityjson,
     write_as_ifc,
 )
+from .versioning import write_as_unversioned_cityjson
 
 __all__ = [
     'read_cityjson',
@@ -20,4 +21,5 @@ __all__ = [
     'read_wavefront_geometries',
     'write_as_cityjson',
     'write_as_ifc',
+    'write_as_unversioned_cityjson',
 ]

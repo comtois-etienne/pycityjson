@@ -133,6 +133,61 @@ The declarations are in the root member `+typing` of the [`Typing`](extensions/t
 
 The values of the objects are stored by attribute ID in their `attributes`. `TypedCity` moves the typing of older files, which was in `metadata`, to `+typing` when it opens them.
 
+# Versions
+`VersionedCity` saves the versions of a city in the city itself. It works with regular and typed cities :  
+```py
+from pycityjson.versioning import Author, VersionedCity
+
+versioned = VersionedCity(city)                   # `typed.city` for a TypedCity
+versioned.save_version('First version')           # ID of the version, or None when nothing changed
+city['room-1'].set_attribute('height', 3)
+versioned.has_changes()                           # True
+versioned.save_version('Raise room 1', author=Author('Etienne'))
+
+versioned.log()                                   # author, date, message and parents, newest first
+versioned.object_history('room-1')                # versions that changed one object
+versioned.diff(first_id, second_id).changed       # {'room-1': {'attributes/height': Change(before=2.5, after=3)}}
+versioned.open_version(first_id)                  # separate City
+versioned.restore(first_id)                       # saves the old content as a new version
+versioned.move_to(first_id)                       # goes back to a version, without a new one
+```
+Methods that take a version accept its ID, a branch or a tag. `restore`, `move_to` and `switch_branch` replace the content of the same `City`, so its CityObjects must be selected again.
+
+Branches, tags and merges :  
+```py
+versioned.create_tag('Permit set')
+versioned.create_branch('option-b')
+versioned.switch_branch('option-b')
+versioned.common_version('main', 'option-b')      # starting point of a merge
+versioned.save_version('Merge', merged='main')    # version with two parents
+```
+The library does not merge the content of two branches : the application changes the model, then saves it with `merged`.
+
+Exporting without the versions :  
+```py
+from pycityjson.versioning import create_unversioned_cityjson, write_as_unversioned_cityjson
+
+write_as_unversioned_cityjson(city, 'railway.city.json')
+create_unversioned_cityjson(city)                 # same document, as a dictionary
+```
+Objects and values that were removed stay in the versions, with the names of the authors. Export without the versions, or call `remove_history()`, before sharing a file that contained something private. `remove_versions_before(version)` only keeps the recent versions.
+
+### Format
+The model stays in `CityObjects`, and other software opens its latest state. The versions are in the root member `+versioning` of the [`Versioning`](extensions/versioning.ext.json) CityJSON extension. It has the member names of the [CityJSON versioning proposal](https://www.cityjson.org/experimental/versioning/), but not its storage, so files in that format are not read as versions.
+
+| Key | Content |
+| --- | --- |
+| `current` | branch of the model in `CityObjects` |
+| `branches`, `tags` | version ID by name |
+| `versions` | `author`, `date`, `message`, `parents`, and the hashes of the `objects` and other root `members` that changed |
+| `contents` | each saved object with its vertices, value or long text, once, by hash |
+
+- `metadata`, `appearance`, `transform` and the members of any extension are saved entry by entry. The geometry templates, and members that are not JSON objects, are saved as one block.
+- The author is optional and given by the application. The email is only stored when it is passed.
+- `VersionedCity(city, ignored=[('+app', 'zoom')])` leaves an entry out of the versions.
+- An extension that refers to vertices by index cannot be restored, because the vertices are numbered again.
+- The first version stores the whole model again, and the next ones only store what changed.
+
 # JavaScript / HTTP API
 Start the backend (stdlib only, CORS enabled):
 ```sh
