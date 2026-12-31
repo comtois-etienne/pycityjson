@@ -50,13 +50,13 @@ def test_untyped_city_gets_its_types_names_and_values_back() -> None:
 
     restored = TypedCity.from_untyped(typed.to_untyped())
 
-    metadata = restored.city.metadata
-    assert metadata['+AttributeTypes'] == {**types, reference: 'Object Reference', note: 'Length', budget: 'Currency'}
+    typing = restored.typing
+    assert typing['attributeTypes'] == {**types, reference: 'Object Reference', note: 'Length', budget: 'Currency'}
     assert restored.attribute_definitions('BuildingRoom') == typed.attribute_definitions('BuildingRoom')
     assert restored.get(room.uuid()).attributes == room.attributes
     assert restored.instance_definitions(restored.get(room.uuid())) == {note: 'Height (max)'}
     assert restored.get_project_attribute(budget) == 500
-    assert metadata['+UnitSettings'] == {}
+    assert typing['unitSettings'] == {}
 
 
 @pytest.mark.parametrize(
@@ -76,7 +76,7 @@ def test_every_unit_is_restored(kind: str, system: str, unit: str) -> None:
     restored = TypedCity(typed.to_untyped())
 
     (attribute_id,) = types
-    assert restored.city.metadata['+AttributeTypes'] == {attribute_id: kind}
+    assert restored.typing['attributeTypes'] == {attribute_id: kind}
     for room in restored.objects('BuildingRoom'):
         assert room.attributes[attribute_id] == pytest.approx(7.25, rel=1e-9)
     assert create_untyped_cityjson(restored.city)['CityObjects'] == before['CityObjects']
@@ -88,8 +88,8 @@ def test_currency_is_restored(currency: str) -> None:
     setting = {'system': '', 'unit': '', 'decimalPlaces': 2, 'fullPrecision': False, 'currency': currency}
     typed.set_unit_setting('Currency', setting)
     restored = TypedCity(typed.to_untyped())
-    assert restored.city.metadata['+AttributeTypes'] == types
-    assert restored.city.metadata['+UnitSettings']['Currency']['currency'] == currency
+    assert restored.typing['attributeTypes'] == types
+    assert restored.typing['unitSettings']['Currency']['currency'] == currency
 
 
 @pytest.mark.parametrize(
@@ -103,16 +103,16 @@ def test_currency_is_restored(currency: str) -> None:
 def test_type_must_fit_every_value(values: tuple[object, ...], kind: str) -> None:
     attribute_id = guid()
     typed = TypedCity.from_untyped(_regular_city(*({f'A ({attribute_id})': value} for value in values)))
-    assert typed.city.metadata['+AttributeTypes'] == {attribute_id: kind}
+    assert typed.typing['attributeTypes'] == {attribute_id: kind}
 
 
 def test_types_can_be_given() -> None:
     attribute_id = guid()
     city = _regular_city({f'Reach ({attribute_id})': '500 mm'}, {f'Reach ({attribute_id})': ''})
     typed = TypedCity.from_untyped(city, {attribute_id: 'Distance'})
-    assert typed.city.metadata['+AttributeTypes'] == {attribute_id: 'Distance'}
+    assert typed.typing['attributeTypes'] == {attribute_id: 'Distance'}
     assert [room.attributes[attribute_id] for room in typed.objects('BuildingRoom')] == [0.5, '']
-    assert typed.city.metadata['+UnitSettings']['Distance']['unit'] == 'mm'
+    assert typed.typing['unitSettings']['Distance']['unit'] == 'mm'
 
     with pytest.raises(TypedCityError, match='require a number'):
         TypedCity.from_untyped(_regular_city({f'A ({attribute_id})': 'tall'}), {attribute_id: 'Length'})

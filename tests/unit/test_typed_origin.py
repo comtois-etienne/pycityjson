@@ -253,7 +253,7 @@ def test_dimensions_use_the_project_unit_and_are_saved_in_base_units() -> None:
     assert typed.get_dimension(uuid, glazing) == 60000
     typed.set_unit_setting('Distance', _setting('km'))
     typed.set_dimension(None, site, '1.5')
-    assert (typed.city.metadata[site], typed.get_dimension(None, site)) == (1500, 1.5)
+    assert (typed.typing['projectValues'][site], typed.get_dimension(None, site)) == (1500, 1.5)
 
 
 def test_values_without_a_unit_are_not_converted() -> None:

@@ -44,7 +44,7 @@ def test_type_attributes_apply_to_every_object_of_the_type() -> None:
     assert typed.attribute_definitions('Building') == {height: 'Height', use: 'Usage'}
     typed.remove_type_attribute('Building', use)
     assert use not in building.attributes
-    assert use not in typed.city.metadata['+AttributeTypes']
+    assert use not in typed.typing['attributeTypes']
 
 
 def test_instance_attributes_belong_to_one_object() -> None:
@@ -53,22 +53,23 @@ def test_instance_attributes_belong_to_one_object() -> None:
     note = typed.add_instance_attribute(building.uuid(), 'Note', 'New')
 
     assert typed.instance_definitions(building) == {area: 'Roof', note: 'Note'}
-    assert typed.city.metadata['+AttributeTypes'][area] == 'Area'
+    assert typed.typing['attributeTypes'][area] == 'Area'
     typed.set_attribute(building.uuid(), area, 15)
     assert building.attributes[area] == 15
 
     typed.remove_cityobject(building.uuid())
-    assert area not in typed.city.metadata['+AttributeTypes']
+    assert area not in typed.typing['attributeTypes']
 
 
-def test_project_attributes_are_stored_in_the_metadata() -> None:
+def test_project_attributes_are_stored_outside_the_metadata() -> None:
     typed = TypedCity()
     budget = typed.add_project_attribute('Budget', 1000, 'Currency')
     typed.set_project_attribute(budget, 2000)
-    assert typed.city.metadata[budget] == typed.get_project_attribute(budget) == 2000
-    assert typed.city.metadata['+ProjectAttributes'] == {budget: 'Budget'}
+    assert typed.typing['projectValues'][budget] == typed.get_project_attribute(budget) == 2000
+    assert typed.typing['attributes']['Project'] == {budget: 'Budget'}
     typed.remove_project_attribute(budget)
-    assert budget not in typed.city.metadata
+    assert typed.typing['projectValues'] == {}
+    assert typed.city.metadata == {}
 
 
 @pytest.mark.parametrize(

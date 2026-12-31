@@ -78,9 +78,8 @@ class CityService:
         }
 
     def list_objects(self, city_id: str, type: str | None = None, attribute: str | None = None, value: str | None = None) -> list[dict]:
-        objects = self.get_city(city_id).cityobjects.tolist()
-        if type is not None:
-            objects = [o for o in objects if o.type == type]
+        city = self.get_city(city_id)
+        objects = city.cityobjects.tolist() if type is None else city.get_by_type(type)
         if attribute is not None:
             objects = [o for o in objects if str(o.get_attribute(attribute)) == value]
         return [self.describe_object(o) for o in objects]
