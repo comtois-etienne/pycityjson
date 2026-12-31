@@ -2,11 +2,15 @@ from copy import deepcopy
 from decimal import Decimal
 from typing import Any
 
+from ._alias import OBJECT_TYPE_ALIAS_EXTENSION, OBJECT_TYPE_ALIAS_KEY, _is_object_type, _validate_alias, _validate_aliases
 from .appearance import Materials, Texture
 from .cityobject import CityObject, CityObjects
 from .primitive import _bounding_box_from_vertices, _coordinate_in_bounding_box
 from .template import GeometryTemplates
 from .vertices import Vertex, Vertices
+
+# Folder of the extension schemas published with this library.
+EXTENSIONS_URL = 'https://raw.githubusercontent.com/comtois-etienne/pycityjson/main/extensions'
 
 
 class City:
@@ -136,6 +140,66 @@ class City:
         :return: matching CityObjects.
         """
         return self.get_objects_by_attribute(name, value)
+
+    def declare_extension(self, name: str, url: str, version: str) -> None:
+        """
+        Declare a CityJSON extension used by the city.
+
+        :param name: string, name of the extension.
+        :param url: string, address of the schema of the extension.
+        :param version: string, version of the extension.
+        :return: None.
+        """
+        self.extensions[name] = {'url': url, 'version': version}
+
+    def object_type_aliases(self) -> dict[str, str]:
+        """
+        Get the aliases of the object types. A file with invalid aliases raises an error.
+
+        :return: dict[str, str], copy of the aliases by object type.
+        """
+        aliases = self.extra_root_properties.get(OBJECT_TYPE_ALIAS_KEY, {})
+        _validate_aliases(aliases, {cityobject.type for cityobject in self.cityobjects})
+        return dict(aliases)
+
+    def set_object_type_alias(self, object_type: str, alias: str) -> None:
+        """
+        Name an object type. An alias cannot be the name of another object type, or the alias of another one.
+
+        :param object_type: string, CityObject type, or `Project` for the city itself.
+        :param alias: string, alias, or an empty string to remove it.
+        :return: None.
+        """
+        aliases = self.object_type_aliases()
+        if alias == '' and _is_object_type(object_type):
+            aliases.pop(object_type, None)
+        else:
+            _validate_alias(aliases, object_type, alias, {cityobject.type for cityobject in self.cityobjects})
+            aliases[object_type] = alias.strip()
+        if aliases:
+            self.extra_root_properties[OBJECT_TYPE_ALIAS_KEY] = aliases
+            self.declare_extension(OBJECT_TYPE_ALIAS_EXTENSION, f'{EXTENSIONS_URL}/object-type-alias.ext.json', '1.0.0')
+        else:
+            self.extra_root_properties.pop(OBJECT_TYPE_ALIAS_KEY, None)
+            self.extensions.pop(OBJECT_TYPE_ALIAS_EXTENSION, None)
+
+    def get_object_type(self, name: str) -> str:
+        """
+        Find an object type by its name or its alias.
+
+        :param name: string, CityObject type or alias.
+        :return: string, CityObject type, or the given name when it is not an alias.
+        """
+        return next((kind for kind, alias in self.object_type_aliases().items() if alias == name), name)
+
+    def get_by_type(self, name: str) -> list[CityObject]:
+        """
+        Return the CityObjects of a type.
+
+        :param name: string, CityObject type or alias.
+        :return: list[CityObject], matching objects.
+        """
+        return self.cityobjects.get_by_type(self.get_object_type(name))
 
     def precision(self) -> int:
         """

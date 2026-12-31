@@ -1,0 +1,102 @@
+{
+  "type": "CityJSONExtension",
+  "name": "Typing",
+  "description": "Attributes declared with a name, a type and a unit",
+  "url": "https://raw.githubusercontent.com/comtois-etienne/pycityjson/main/extensions/typing.ext.json",
+  "version": "1.0.0",
+  "versionCityJSON": "2.0",
+  "extraAttributes": {},
+  "extraCityObjects": {},
+  "extraRootProperties": {
+    "+typing": {
+      "type": "object",
+      "properties": {
+        "objectTypes": {
+          "description": "Enabled CityObject types",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "attributes": {
+          "description": "Attribute names by attribute ID, by CityObject type or Project",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "attributeOrders": {
+          "description": "Attribute IDs in order, by CityObject type or Project. The ID of the objects is an empty string",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        },
+        "attributeTypes": {
+          "description": "Attribute types by attribute ID",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "unitSettings": {
+          "description": "Unit and precision by attribute type",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "decimalPlaces": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 15
+              },
+              "fullPrecision": {
+                "type": "boolean"
+              },
+              "currency": {
+                "type": "string",
+                "maxLength": 3
+              }
+            },
+            "required": [
+              "system",
+              "unit",
+              "decimalPlaces",
+              "fullPrecision",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "projectValues": {
+          "description": "Values of the project attributes in base units, by attribute ID",
+          "type": "object"
+        }
+      },
+      "required": [
+        "objectTypes",
+        "attributes",
+        "attributeOrders",
+        "attributeTypes",
+        "unitSettings",
+        "projectValues"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "extraSemanticSurfaces": {}
+}

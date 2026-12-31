@@ -54,6 +54,16 @@ pip install ifccityjson
 cjio.write_as_ifc(city, 'railway.ifc', name='identificatie', project_name='Railway')  # project_name is 'CityJSON' by default
 ```
 
+Naming the object types and selecting objects by type or alias :  
+```py
+city.set_object_type_alias('BuildingRoom', 'Room')
+city.get_by_type('Room')                          # same as city.get_by_type('BuildingRoom')
+city.get_object_type('Room')                      # 'BuildingRoom'
+city.object_type_aliases()                        # {'BuildingRoom': 'Room'}
+city.set_object_type_alias('BuildingRoom', '')    # removes the alias
+```
+An alias cannot be the name of another object type, and two types cannot share an alias, whatever the case. Aliases are saved in the root member `+ObjectTypeAlias` of the [`ObjectTypeAlias`](extensions/object-type-alias.ext.json) CityJSON extension. They work in regular and typed cities, and in the `type` filter of the HTTP API.
+
 # Typed CityJSON
 A CityJSON project is either regular or typed. In a typed project, attributes are declared with a name, a type and a unit.
 `TypedCity` opens any `City`. A regular one becomes typed: attributes written by `to_untyped` get their type back, and the others are declared as `Text`.
@@ -66,7 +76,7 @@ typed.add_object_type('BuildingRoom')
 height = typed.add_type_attribute('BuildingRoom', 'Height', attribute_type='Length')   # every BuildingRoom has it
 room = typed.add_cityobject(cj.CityObject(city.cityobjects, 'BuildingRoom'), {height: 2.4})
 typed.add_instance_attribute(room.uuid(), 'Glazing', 6, 'Area')                  # only this room has it
-typed.add_project_attribute('Budget', 100000, 'Currency')                        # stored in the metadata
+typed.add_project_attribute('Budget', 100000, 'Currency')                        # stored for the city itself
 cjio.write_as_cityjson(typed.city, 'typed.city.json')
 ```
 
@@ -108,19 +118,20 @@ typed.get_vertices(room.uuid(), mode='absolute')                                
 ```
 Coordinates are given in the `Length` unit of the project. `mode` is `relative` (default) or `absolute`. The file always holds absolute coordinates in meters, so other CityJSON software shows the objects at the right place. Its precision is one millimeter by default, and becomes one micrometer when a coordinate needs it. The anchor points are left out of `to_untyped`, IFC and OBJ files.
 
-### Stored keys
-The declarations are stored in the file with keys starting with `+` :
+### Stored members
+The declarations are in the root member `+typing` of the [`Typing`](extensions/typing.ext.json) CityJSON extension. The `metadata` of the file only has the standard members :
 
 | Location | Key | Content |
 | --- | --- | --- |
-| `metadata` | `+ObjectTypes` | enabled CityObject types |
-| `metadata` | `+<Type>Attributes`, `+ProjectAttributes` | attribute names by attribute ID |
-| `metadata` | `+<Type>AttributesOrder`, `+ProjectAttributesOrder` | attribute IDs in order, where `""` is the object ID |
-| `metadata` | `+AttributeTypes` | attribute types by attribute ID |
-| `metadata` | `+UnitSettings` | unit and precision by attribute type |
+| `+typing` | `objectTypes` | enabled CityObject types |
+| `+typing` | `attributes` | attribute names by attribute ID, for each type and `Project` |
+| `+typing` | `attributeOrders` | attribute IDs in order, where `""` is the object ID, for each type and `Project` |
+| `+typing` | `attributeTypes` | attribute types by attribute ID |
+| `+typing` | `unitSettings` | unit and precision by attribute type |
+| `+typing` | `projectValues` | values of the project attributes by attribute ID |
 | `attributes` of an object | `+instanceAttributes` | names by attribute ID of the attributes that only this object has |
 
-Values are stored by attribute ID in the `attributes` of the objects, and in `metadata` for the project.
+The values of the objects are stored by attribute ID in their `attributes`. `TypedCity` moves the typing of older files, which was in `metadata`, to `+typing` when it opens them.
 
 # JavaScript / HTTP API
 Start the backend (stdlib only, CORS enabled):

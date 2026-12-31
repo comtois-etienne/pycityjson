@@ -1,0 +1,21 @@
+{
+  "type": "CityJSONExtension",
+  "name": "ObjectTypeAlias",
+  "description": "Names given to the CityObject types. Two types cannot share an alias, and an alias cannot be the name of another type",
+  "url": "https://raw.githubusercontent.com/comtois-etienne/pycityjson/main/extensions/object-type-alias.ext.json",
+  "version": "1.0.0",
+  "versionCityJSON": "2.0",
+  "extraAttributes": {},
+  "extraCityObjects": {},
+  "extraRootProperties": {
+    "+ObjectTypeAlias": {
+      "description": "Aliases by CityObject type or Project",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "extraSemanticSurfaces": {}
+}

@@ -6,15 +6,19 @@ from typing import Any
 
 from pycityjson.io import CitySerializer
 from pycityjson.model import ORIGIN_LOD, City, CityGeometry, GeometryPrimitive
+from pycityjson.model._alias import OBJECT_TYPE_ALIAS_EXTENSION
 
 from .dimensions import _to_unit, _unit_setting
 from .error import TypedCityError
 from .keys import (
-    ATTRIBUTE_TYPES_METADATA_KEY,
+    ATTRIBUTE_TYPES_KEY,
     INSTANCE_ATTRIBUTES_KEY,
     PROJECT_TYPE,
-    UNIT_SETTINGS_METADATA_KEY,
-    attributes_metadata_key,
+    PROJECT_VALUES_KEY,
+    TYPING_EXTENSION,
+    UNIT_SETTINGS_KEY,
+    typed_attributes,
+    typing_data,
 )
 from .units import NUMERIC_TYPES, UNIT_OPTIONS
 
@@ -130,20 +134,23 @@ def create_untyped_cityjson(
     :return: dict[str, Any], regular CityJSON document.
     """
     raw = copy.deepcopy(city)
-    metadata = raw.metadata
-    types = metadata.get(ATTRIBUTE_TYPES_METADATA_KEY, {})
-    settings = metadata.get(UNIT_SETTINGS_METADATA_KEY, {})
+    typing = typing_data(raw)
+    types = typing.get(ATTRIBUTE_TYPES_KEY, {})
+    settings = typing.get(UNIT_SETTINGS_KEY, {})
     computed_values = computed_values or {}
     for cityobject in raw.cityobjects:
         if cityobject.uuid().startswith('+'):
             raise TypedCityError(f'Cannot export CityObject ID beginning with +: {cityobject.uuid()}')
         definitions = {
-            **metadata.get(attributes_metadata_key(cityobject.type), {}),
+            **typed_attributes(raw, cityobject.type),
             **cityobject.attributes.get(INSTANCE_ATTRIBUTES_KEY, {}),
         }
         computed = computed_values.get(cityobject.uuid(), {})
         cityobject.attributes = _attributes(cityobject.attributes, definitions, types, settings, computed)
-    definitions = metadata.get(attributes_metadata_key(PROJECT_TYPE), {})
+    metadata = {**raw.metadata, **typing.get(PROJECT_VALUES_KEY, {})}
+    definitions = typed_attributes(raw, PROJECT_TYPE)
     raw.metadata = _attributes(metadata, definitions, types, settings, computed_values.get(None, {}))
+    for extension in (TYPING_EXTENSION, OBJECT_TYPE_ALIAS_EXTENSION):
+        raw.extensions.pop(extension, None)
     _remove_images(raw, skip_geometry)
     return _clean(CitySerializer(raw).serialize(purge_vertices=False))

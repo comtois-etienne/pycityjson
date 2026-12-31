@@ -11,12 +11,15 @@ from pycityjson.model.semantic import CITY_OBJECT_TYPES
 
 from .error import TypedCityError
 from .keys import (
-    ATTRIBUTE_TYPES_METADATA_KEY,
+    ATTRIBUTE_TYPES_KEY,
+    ATTRIBUTES_KEY,
     INSTANCE_ATTRIBUTES_KEY,
-    OBJECT_TYPES_METADATA_KEY,
+    OBJECT_TYPES_KEY,
     PROJECT_TYPE,
-    UNIT_SETTINGS_METADATA_KEY,
-    attributes_metadata_key,
+    PROJECT_VALUES_KEY,
+    TYPING_KEY,
+    UNIT_SETTINGS_KEY,
+    typed_attributes,
 )
 from .units import ATTRIBUTE_TYPES, STORED_DECIMALS, UNIT_OPTIONS
 from .untyped import _unit_setting
@@ -252,7 +255,7 @@ def _declare(city: City, attribute_id: str, attribute: _Attribute, object_count:
     if attribute.owner != PROJECT_TYPE and len(attribute.sources) == 1 < object_count:
         definitions = attribute.sources[0].setdefault(INSTANCE_ATTRIBUTES_KEY, {})
     else:
-        definitions = city.metadata[attributes_metadata_key(attribute.owner)]
+        definitions = typed_attributes(city, attribute.owner)
         for cityobject in city.cityobjects:
             if cityobject.type == attribute.owner and attribute.key not in cityobject.attributes:
                 cityobject.attributes[attribute_id] = ''
@@ -289,11 +292,16 @@ def restore_types(city: City, known_ids: tuple[str, ...] = (), attribute_types: 
     types, settings = _choose_types(attributes, {obj.uuid() for obj in city.cityobjects}, chosen)
     object_types = _object_types(city)
     counts = {kind: sum(obj.type == kind for obj in city.cityobjects) for kind in object_types}
-    city.metadata.update({attributes_metadata_key(kind): {} for kind in (PROJECT_TYPE, *object_types)})
+    project_values: dict[str, Any] = {}
+    city.extra_root_properties[TYPING_KEY] = {
+        OBJECT_TYPES_KEY: object_types,
+        ATTRIBUTES_KEY: {kind: {} for kind in (PROJECT_TYPE, *object_types)},
+        ATTRIBUTE_TYPES_KEY: types,
+        UNIT_SETTINGS_KEY: settings,
+        PROJECT_VALUES_KEY: project_values,
+    }
     for attribute_id, attribute in attributes.items():
         _declare(city, attribute_id, attribute, counts.get(attribute.owner, 0))
         for source in attribute.sources:
-            source[attribute_id] = _restore_value(source.pop(attribute.key), types[attribute_id])
-    city.metadata[OBJECT_TYPES_METADATA_KEY] = object_types
-    city.metadata[ATTRIBUTE_TYPES_METADATA_KEY] = types
-    city.metadata[UNIT_SETTINGS_METADATA_KEY] = settings
+            target = project_values if attribute.owner == PROJECT_TYPE else source
+            target[attribute_id] = _restore_value(source.pop(attribute.key), types[attribute_id])
